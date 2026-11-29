@@ -14,7 +14,7 @@ FILES = [
     'server.js', 'api-proxy.js', 'captcha-service.js', 'callback-service.js',
     'callback-routes.js', 'callback-script-worker.js', 'check-config.js',
     'package.json', 'package-lock.json', 'public/admin.html', 'public/captcha-client.js',
-    'public/callback-admin.js', 'public/callback-browser.html', 'public/callback-page.js',
+    'public/callback-admin.js', 'public/callback-browser.html',
     'site-monitor.js', 'payment-service.js', 'payment-routes.js',
     'payment-adapters/index.js', 'payment-adapters/generic.js', 'payment-adapters/xp-pay.js', 'payment-adapters/vmq.js',
     'public/payment-capture.js', 'docs/SITE_MONITOR_AND_PAYMENTS.md',
@@ -110,7 +110,6 @@ try:
     fetch(public+'/'+c.get('admin_path','admin').strip('/')+'/?deploy='+stage.name,files['public/admin.html'])
     fetch(public+'/__ih/callback/admin.js?deploy='+stage.name,files['public/callback-admin.js'])
     fetch(public+'/__ih/callback/browser-frame?deploy='+stage.name,files['public/callback-browser.html'])
-    fetch(public+'/__ih/callback/page-client.js?deploy='+stage.name,files['public/callback-page.js'])
     fetch(public+'/__ih/payment/capture.js?deploy='+stage.name,files['public/payment-capture.js'])
     token=login()
     data=call(base+'/api/callbacks/',token=token)['data']

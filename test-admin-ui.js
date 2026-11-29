@@ -137,15 +137,13 @@ async function main() {
     assert.ok(!text.includes('console.log'), 'examples must not encourage logging verification tokens');
   }
   evaluate('loadCallbackForm({})');
-  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectCallbackForm())')), { enabled:false, template_id:'', signing_key_env:'IH_CALLBACK_SIGNING_KEY', auto_run:false, page_enabled:false, vmq_enabled:false, vmq_key_env:'IH_CALLBACK_VMQ_KEY' });
+  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectCallbackForm())')), { enabled:false, template_id:'', signing_key_env:'IH_CALLBACK_SIGNING_KEY', auto_run:false, vmq_enabled:false, vmq_key_env:'IH_CALLBACK_VMQ_KEY' });
   evaluate("$('siteCallbackVmqEnabled').value='true';$('siteCallbackVmqKeyEnv').value='IH_CALLBACK_SITE_VMQ'");
   assert.equal(evaluate('collectCallbackForm().vmq_enabled'),true);
   assert.equal(evaluate('collectCallbackForm().vmq_key_env'),'IH_CALLBACK_SITE_VMQ');
   evaluate("$('siteCallbackVmqKeyEnv').value='VMQ_SECRET'");
   assert.throws(()=>evaluate('collectCallbackForm()'), /callback|回调/);
   evaluate('loadCallbackForm({})');
-  evaluate("$('siteCallbackPage').value='true'");
-  assert.equal(evaluate('collectCallbackForm().page_enabled'),true);
   evaluate("$('siteCallbackEnabled').value='true'");
   assert.throws(()=>evaluate('collectCallbackForm()'), /template|模板/);
   evaluate("$('siteCallbackTemplate').value='cb-0123456789abcdef01234567';$('siteCallbackAuto').value='true'");

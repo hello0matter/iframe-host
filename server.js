@@ -12,7 +12,7 @@ const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
-const { mountCallbackRoutes, injectCallbackPage } = require('./callback-routes');
+const { mountCallbackRoutes } = require('./callback-routes');
 const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monitor');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
@@ -1923,7 +1923,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
       const captchaTicket = captchaService.issue(config, req, outHeaders);
-      return bufferAndRewrite(proxyRes, res, outHeaders, text => injectPaymentCapture(injectCallbackPage(injectCaptcha(applyBodyRules(rewriteHtml(text, origin, prefix, rules, adminPath, config.id)), config, captchaTicket), config), config), (body, representation) => {
+      return bufferAndRewrite(proxyRes, res, outHeaders, text => injectPaymentCapture(injectCaptcha(applyBodyRules(rewriteHtml(text, origin, prefix, rules, adminPath, config.id)), config, captchaTicket), config), (body, representation) => {
         cacheFallback(body);
         finishAudit(body, representation);
       });
@@ -2017,7 +2017,7 @@ function main() {
   const captchaService = createCaptchaService({ stateFile: process.env.CAPTCHA_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'captcha-budget.json') });
 
   const callbackService = createCallbackService({ stateFile: process.env.CALLBACK_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'callback-state.json'), getSite: id => config.sites.find(s => s.id === id) });
-  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites, getSiteForHost: req => findSiteByHost(config, requestHostname(req)) });
+  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites });
   const paymentService = createPaymentService({
     stateFile: process.env.PAYMENT_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'payment-state.json'),
     getSites: () => config.sites,

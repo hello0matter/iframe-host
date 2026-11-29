@@ -63,7 +63,6 @@ python ops\deploy\deploy-yudao-admin.py
 {
   "id": "666ok",
   "target_url": "https://8888ok.cc",
-  "proxy_prefix": "/666",
   "proxy_hosts": ["666.hacket.top"]
 }
 ```
@@ -83,7 +82,7 @@ python ops\deploy\deploy-yudao-admin.py
 - 证书：单独子域名可用 HTTP-01，泛域名通常需要 DNS-01；
 - Nginx：把该域名加入对应 `server_name`，并确保反代到同一个 Node 服务。
 
-旧路径前缀仍然保留，避免旧书签、旧支付回跳和已经发出的链接立即失效。后台把“代理域名”作为主配置，“旧路径前缀”标为可选兼容项。确认所有链接迁移后，再把前缀清空即可。
+旧路径前缀仍由服务端兼容，避免旧书签、旧支付回跳和已经发出的链接立即失效；但后台不再提供新增或编辑路径前缀，只在旧站点检测到已有前缀时显示兼容提示和“清除旧路径”按钮。新站点应只配置 `proxy_hosts`。确认所有链接迁移后，再清除旧前缀。
 
 默认根站点的上游当前配置为 `https://www.libaisec.com`。如果根路径返回 `504`，先检查服务器到该上游的出站连通性；这与 `/yudao-api/` Java 路由无关。
 
