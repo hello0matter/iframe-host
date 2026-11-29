@@ -142,8 +142,8 @@
 <p class="hint">When a signed VMQ settlement arrives, the server creates an original-site order, resolves its cashier QR, and sends that QR to the phone agent. The VMQ checkout itself is never sent to the phone.</p>
 <div class="row">
 <label class="field">Enable original-site recharge<select id="sitePaymentRechargeEnabled"><option value="false">Off</option><option value="true">On</option></select></label>
-<label class="field">Original order API URL<input id="sitePaymentRechargeUrl" placeholder="https://8888ok.cc/api/v1/payment/orders"></label>
-<label class="field">Access token environment variable<input id="sitePaymentRechargeTokenEnv" value="IH_ORIGIN_8888_TOKEN"><span class="hint">Enter the variable name only. Set the real token on the server.</span></label>
+<label class="field">Original order API URL<input id="sitePaymentRechargeUrl" placeholder="https://origin.example.com/api/v1/payment/orders"></label>
+<label class="field">Access token environment variable<input id="sitePaymentRechargeTokenEnv" value="IH_ORIGIN_TOKEN"><span class="hint">Enter the variable name only. Set the real token on the server.</span></label>
 </div>
 <div class="row">
 <label class="field">Amount source<select id="sitePaymentRechargeAmountMode"><option value="settled">Use the VMQ settled amount</option><option value="fixed">Use a fixed amount</option></select></label>
@@ -165,9 +165,20 @@
 <label class="field">Expiry path<input id="sitePaymentRechargeExpiresPath" value="expires_at"></label>
 </div>
 <div class="row">
-<label class="field">QR API URL<input id="sitePaymentRechargeQrApiUrl" value="https://api.zxspro.cn/api/order/qrcode"><span class="hint">Used when the original order returns a cashier page instead of a QR string.</span></label>
-<label class="field">QR API order ID regex<input id="sitePaymentRechargeQrRegex" value="/pay/([^/?#]+)"></label>
-<label class="field">Refresh token environment variable<input id="sitePaymentRechargeRefreshTokenEnv" placeholder="IH_ORIGIN_8888_REFRESH_TOKEN"><span class="hint">Optional. Used to renew an expired original-site access token.</span></label>
+<label class="field">QR API URL<input id="sitePaymentRechargeQrApiUrl" placeholder="https://origin.example.com/api/order/qrcode"><span class="hint">Used when the original order returns a cashier page instead of a QR string.</span></label>
+<label class="field">QR API order ID regex<input id="sitePaymentRechargeQrRegex" value="/([^/?#]+)(?:[?#]|$)"></label>
+<label class="field">Refresh token environment variable<input id="sitePaymentRechargeRefreshTokenEnv" placeholder="IH_ORIGIN_REFRESH_TOKEN"><span class="hint">Optional. Used to renew an expired original-site access token.</span></label>
+</div>
+<div class="row">
+<label class="field">Refresh URL<input id="sitePaymentRechargeRefreshUrl" placeholder="https://origin.example.com/api/v1/auth/refresh"><span class="hint">Optional. Required only when the access token can expire.</span></label>
+<label class="field">Request timeout (ms)<input id="sitePaymentRechargeTimeout" type="number" min="1000" max="30000" step="500" value="20000"><span class="hint">1000–30000 milliseconds.</span></label>
+<label class="field">Extra request headers (JSON)<textarea id="sitePaymentRechargeHeaders" rows="4" spellcheck="false"></textarea><span class="hint">Optional JSON object of extra headers, such as X-Client: web.</span></label>
+</div>
+<div class="row">
+<label class="field">QR API request body template<textarea id="sitePaymentRechargeQrBody" rows="4" spellcheck="false"></textarea><span class="hint">JSON body. The cashier order ID placeholder is replaced automatically.</span></label>
+<label class="field">QR content path<input id="sitePaymentRechargeQrContentPath" value="data.qrcode"><span class="hint">Where the QR content lives in the QR API response.</span></label>
+<label class="field">QR scheme path<input id="sitePaymentRechargeQrSchemePath" value="data.scheme"><span class="hint">Where the app scheme lives in the QR API response.</span></label>
+<label class="field">QR image path<input id="sitePaymentRechargeQrImagePath" value="data.qrcode_data"><span class="hint">Where the QR image data lives in the QR API response.</span></label>
 </div>
 <div class="row">
 <label class="field">Test amount<input id="sitePaymentRechargeTestAmount" value="1.00"><span class="hint">Creates a real unpaid order at the original site; it does not move money.</span></label>
@@ -320,7 +331,7 @@ en: {
 "payment.approval":"Require user approval","payment.approvalYes":"Yes — wait for an administrator","payment.approvalNo":"No — create and queue",
 "payment.autoDispatch":"Dispatch automatically","payment.autoYes":"Yes — queue for the phone agent","payment.deviceId":"Phone agent device ID",
 "payment.deviceTokenEnv":"Device token environment variable","payment.deviceTokenHint":"Enter the variable name only. Set the real token on the server.","payment.pairing":"Phone agent pairing","payment.pairingButton":"Generate pairing string","payment.pairingHint":"Copy the pairing string into the phone agent. It contains the device token; keep it private.","payment.pairingText":"Pairing string","payment.pairingReady":"Pairing string generated.","payment.pairingFailed":"Pairing failed: {message}","payment.testQr":"Test QR content or pay URL","payment.testLabel":"Test dispatch","payment.testButton":"Send test to phone","payment.testHint":"Creates a 0.01 test task. It does not move money.","payment.testNeedQr":"Enter a QR content or pay URL first.","payment.testSent":"Test task queued: {id}",
-"payment.refresh":"Load recent intents","payment.loading":"Loading recent payment tasks…","payment.loaded":"Recent payment tasks loaded.","payment.failed":"Payment request failed: {message}","payment.none":"No payment tasks yet. Turn on the site payment switch and complete one VMQ checkout payment; the signed callback creates a task automatically.","payment.sources":"Source: browser capture / VMQ checkout / VMQ settlement callback. Newest first.","payment.rechargeTitle":"Original-site recharge after VMQ settlement","payment.rechargeSummary":"Pay the original site only after our VMQ money arrives","payment.rechargeHint":"When a signed VMQ settlement arrives, the server creates an original-site order, resolves its cashier QR, and sends that QR to the phone agent. The VMQ checkout itself is never sent to the phone.","payment.rechargeEnabled":"Enable original-site recharge","payment.rechargeUrl":"Original order API URL","payment.rechargeTokenEnv":"Access token environment variable","payment.rechargeAmountMode":"Amount source","payment.rechargeSettled":"Use the VMQ settled amount","payment.rechargeFixedMode":"Use a fixed amount","payment.rechargeFixed":"Fixed amount","payment.rechargeFixedHint":"Used only when the amount source is fixed.","payment.rechargeMultiplier":"Amount multiplier","payment.rechargeMultiplierHint":"Applied to the VMQ settled amount. Keep 1 for the same amount.","payment.rechargeMin":"Minimum recharge amount","payment.rechargeMinHint":"Reject an original-site order below this amount. Leave blank for no minimum.","payment.rechargeBody":"Order body template","payment.rechargeBodyHint":"JSON body. {{amount}}, {{pay_id}}, and {{site_id}} are replaced.","payment.rechargeOrderRefPath":"Order reference path","payment.rechargeOrderIdPath":"Order ID path","payment.rechargePayUrlPath":"Pay URL path","payment.rechargeQrPath":"QR content path","payment.rechargePayAmountPath":"Paid amount path","payment.rechargeExpiresPath":"Expiry path","payment.rechargeQrApiUrl":"QR API URL","payment.rechargeQrApiHint":"Used when the original order returns a cashier page instead of a QR string.","payment.rechargeQrRegex":"QR API order ID regex","payment.rechargeRefreshTokenEnv":"Refresh token environment variable","payment.rechargeRefreshTokenHint":"Optional. Used to renew an expired original-site access token.","payment.rechargeTestAmount":"Test amount","payment.rechargeTestHint":"Creates a real unpaid order at the original site; it does not move money.","payment.rechargeTest":"Test original-site recharge","payment.rechargeRefresh":"Load recent recharge jobs","payment.rechargeRecent":"Recent original-site recharge jobs","payment.rechargeLoading":"Loading original-site recharge jobs…","payment.rechargeLoaded":"Original-site recharge jobs loaded.","payment.rechargeNone":"No original-site recharge jobs yet.","payment.rechargeSent":"Original-site recharge job: {id}","payment.rechargeFailed":"Original-site recharge failed: {message}",
+"payment.refresh":"Load recent intents","payment.loading":"Loading recent payment tasks…","payment.loaded":"Recent payment tasks loaded.","payment.failed":"Payment request failed: {message}","payment.none":"No payment tasks yet. Turn on the site payment switch and complete one VMQ checkout payment; the signed callback creates a task automatically.","payment.sources":"Source: browser capture / VMQ checkout / VMQ settlement callback. Newest first.","payment.rechargeTitle":"Original-site recharge after VMQ settlement","payment.rechargeSummary":"Pay the original site only after our VMQ money arrives","payment.rechargeHint":"When a signed VMQ settlement arrives, the server creates an original-site order, resolves its cashier QR, and sends that QR to the phone agent. The VMQ checkout itself is never sent to the phone.","payment.rechargeEnabled":"Enable original-site recharge","payment.rechargeUrl":"Original order API URL","payment.rechargeTokenEnv":"Access token environment variable","payment.rechargeAmountMode":"Amount source","payment.rechargeSettled":"Use the VMQ settled amount","payment.rechargeFixedMode":"Use a fixed amount","payment.rechargeFixed":"Fixed amount","payment.rechargeFixedHint":"Used only when the amount source is fixed.","payment.rechargeMultiplier":"Amount multiplier","payment.rechargeMultiplierHint":"Applied to the VMQ settled amount. Keep 1 for the same amount.","payment.rechargeMin":"Minimum recharge amount","payment.rechargeMinHint":"Reject an original-site order below this amount. Leave blank for no minimum.","payment.rechargeBody":"Order body template","payment.rechargeBodyHint":"JSON body. {{amount}}, {{pay_id}}, and {{site_id}} are replaced.","payment.rechargeOrderRefPath":"Order reference path","payment.rechargeOrderIdPath":"Order ID path","payment.rechargePayUrlPath":"Pay URL path","payment.rechargeQrPath":"QR content path","payment.rechargePayAmountPath":"Paid amount path","payment.rechargeExpiresPath":"Expiry path","payment.rechargeQrApiUrl":"QR API URL","payment.rechargeQrApiHint":"Used when the original order returns a cashier page instead of a QR string.","payment.rechargeQrRegex":"QR API order ID regex","payment.rechargeRefreshTokenEnv":"Refresh token environment variable","payment.rechargeRefreshTokenHint":"Optional. Used to renew an expired original-site access token.","payment.rechargeRefreshUrl":"Refresh URL","payment.rechargeRefreshUrlHint":"Optional. Required only when the access token can expire.","payment.rechargeTimeout":"Request timeout (ms)","payment.rechargeTimeoutHint":"1000–30000 milliseconds.","payment.rechargeHeaders":"Extra request headers (JSON)","payment.rechargeHeadersHint":"Optional JSON object of extra headers, such as X-Client: web.","payment.rechargeQrBody":"QR API request body template","payment.rechargeQrBodyHint":"JSON body. The cashier order ID placeholder is replaced automatically.","payment.rechargeQrContentPath":"QR content path","payment.rechargeQrContentPathHint":"Where the QR content lives in the QR API response.","payment.rechargeQrSchemePath":"QR scheme path","payment.rechargeQrSchemePathHint":"Where the app scheme lives in the QR API response.","payment.rechargeQrImagePath":"QR image path","payment.rechargeQrImagePathHint":"Where the QR image data lives in the QR API response.","payment.rechargeTestAmount":"Test amount","payment.rechargeTestHint":"Creates a real unpaid order at the original site; it does not move money.","payment.rechargeTest":"Test original-site recharge","payment.rechargeRefresh":"Load recent recharge jobs","payment.rechargeRecent":"Recent original-site recharge jobs","payment.rechargeLoading":"Loading original-site recharge jobs…","payment.rechargeLoaded":"Original-site recharge jobs loaded.","payment.rechargeNone":"No original-site recharge jobs yet.","payment.rechargeSent":"Original-site recharge job: {id}","payment.rechargeFailed":"Original-site recharge failed: {message}",
 "site.legacyPrefixNote":"This site still has a legacy path prefix",
 "site.legacyPrefixNoteTail":"for old links. New sites should use a proxy domain.",
 "site.clearLegacy":"Clear legacy prefix",
@@ -473,7 +484,7 @@ zh: {
 "payment.approval":"需要人工确认","payment.approvalYes":"是 — 等管理员确认","payment.approvalNo":"否 — 直接创建并排队",
 "payment.autoDispatch":"自动派发","payment.autoYes":"是 — 排队给手机助手","payment.deviceId":"手机助手设备 ID",
 "payment.deviceTokenEnv":"设备 Token 环境变量","payment.deviceTokenHint":"这里只填变量名，真实 Token 配在服务器上。","payment.pairing":"手机助手配对","payment.pairingButton":"生成配对串","payment.pairingHint":"把配对串复制到手机助手里。它包含设备 Token，请勿外传。","payment.pairingText":"配对串","payment.pairingReady":"配对串已生成。","payment.pairingFailed":"配对失败：{message}","payment.testQr":"测试二维码内容或支付链接","payment.testLabel":"测试派发","payment.testButton":"发送到手机","payment.testHint":"只创建一个 0.01 的测试任务，不会真正扣款。","payment.testNeedQr":"请先填写二维码内容或支付链接。","payment.testSent":"测试任务已排队：{id}",
-"payment.refresh":"读取最近支付任务","payment.loading":"正在读取最近支付任务…","payment.loaded":"最近支付任务已读取。","payment.failed":"支付请求失败：{message}","payment.none":"还没有支付任务。请确认站点支付开关已开启，并完成一次 VMQ 收银台支付；到账回调会自动生成任务。","payment.sources":"来源：浏览器捕获 / VMQ 收银台 / VMQ 到账回调。按时间倒序显示。","payment.rechargeTitle":"VMQ 到账后再给原站充值","payment.rechargeSummary":"我们收到 VMQ 的钱以后，才去原站下单","payment.rechargeHint":"VMQ 签名到账后，服务器用这笔金额去原站创建充值订单，解析原站收银台的真实二维码，再把二维码交给手机助手。VMQ 收银台自己的二维码不会下发给手机。","payment.rechargeEnabled":"开启原站充值","payment.rechargeUrl":"原站下单接口 URL","payment.rechargeTokenEnv":"原站访问 Token 环境变量","payment.rechargeAmountMode":"金额来源","payment.rechargeSettled":"跟随 VMQ 到账金额","payment.rechargeFixedMode":"使用固定金额","payment.rechargeFixed":"固定金额","payment.rechargeFixedHint":"只有金额来源选固定金额时才使用。","payment.rechargeMultiplier":"金额倍数","payment.rechargeMultiplierHint":"乘以 VMQ 到账金额。想保持一致就填 1。","payment.rechargeMin":"最低充值金额","payment.rechargeMinHint":"低于这个金额就不去原站下单；留空表示不限制。","payment.rechargeBody":"下单请求体模板","payment.rechargeBodyHint":"JSON 请求体。{{amount}}、{{pay_id}}、{{site_id}} 会被替换。","payment.rechargeOrderRefPath":"订单号字段路径","payment.rechargeOrderIdPath":"订单 ID 字段路径","payment.rechargePayUrlPath":"支付页 URL 字段路径","payment.rechargeQrPath":"二维码内容字段路径","payment.rechargePayAmountPath":"实付金额字段路径","payment.rechargeExpiresPath":"过期时间字段路径","payment.rechargeQrApiUrl":"二维码接口 URL","payment.rechargeQrApiHint":"原站只返回收银台页面、不直接返回二维码字符串时使用。","payment.rechargeQrRegex":"二维码接口订单 ID 正则","payment.rechargeRefreshTokenEnv":"刷新 Token 环境变量","payment.rechargeRefreshTokenHint":"可选。原站访问 Token 过期时用它自动续期。","payment.rechargeTestAmount":"测试金额","payment.rechargeTestHint":"会在原站创建一笔真实但未支付的订单，不会真的扣钱。","payment.rechargeTest":"测试原站充值","payment.rechargeRefresh":"读取最近原站充值任务","payment.rechargeRecent":"最近原站充值任务","payment.rechargeLoading":"正在读取原站充值任务…","payment.rechargeLoaded":"原站充值任务已读取。","payment.rechargeNone":"还没有原站充值任务。","payment.rechargeSent":"原站充值任务：{id}","payment.rechargeFailed":"原站充值失败：{message}",
+"payment.refresh":"读取最近支付任务","payment.loading":"正在读取最近支付任务…","payment.loaded":"最近支付任务已读取。","payment.failed":"支付请求失败：{message}","payment.none":"还没有支付任务。请确认站点支付开关已开启，并完成一次 VMQ 收银台支付；到账回调会自动生成任务。","payment.sources":"来源：浏览器捕获 / VMQ 收银台 / VMQ 到账回调。按时间倒序显示。","payment.rechargeTitle":"VMQ 到账后再给原站充值","payment.rechargeSummary":"我们收到 VMQ 的钱以后，才去原站下单","payment.rechargeHint":"VMQ 签名到账后，服务器用这笔金额去原站创建充值订单，解析原站收银台的真实二维码，再把二维码交给手机助手。VMQ 收银台自己的二维码不会下发给手机。","payment.rechargeEnabled":"开启原站充值","payment.rechargeUrl":"原站下单接口 URL","payment.rechargeTokenEnv":"原站访问 Token 环境变量","payment.rechargeAmountMode":"金额来源","payment.rechargeSettled":"跟随 VMQ 到账金额","payment.rechargeFixedMode":"使用固定金额","payment.rechargeFixed":"固定金额","payment.rechargeFixedHint":"只有金额来源选固定金额时才使用。","payment.rechargeMultiplier":"金额倍数","payment.rechargeMultiplierHint":"乘以 VMQ 到账金额。想保持一致就填 1。","payment.rechargeMin":"最低充值金额","payment.rechargeMinHint":"低于这个金额就不去原站下单；留空表示不限制。","payment.rechargeBody":"下单请求体模板","payment.rechargeBodyHint":"JSON 请求体。{{amount}}、{{pay_id}}、{{site_id}} 会被替换。","payment.rechargeOrderRefPath":"订单号字段路径","payment.rechargeOrderIdPath":"订单 ID 字段路径","payment.rechargePayUrlPath":"支付页 URL 字段路径","payment.rechargeQrPath":"二维码内容字段路径","payment.rechargePayAmountPath":"实付金额字段路径","payment.rechargeExpiresPath":"过期时间字段路径","payment.rechargeQrApiUrl":"二维码接口 URL","payment.rechargeQrApiHint":"原站只返回收银台页面、不直接返回二维码字符串时使用。","payment.rechargeQrRegex":"二维码接口订单 ID 正则","payment.rechargeRefreshTokenEnv":"刷新 Token 环境变量","payment.rechargeRefreshTokenHint":"可选。原站访问 Token 过期时用它自动续期。","payment.rechargeRefreshUrl":"刷新 Token 接口 URL","payment.rechargeRefreshUrlHint":"可选。只有原站访问 Token 会过期时才需要填写。","payment.rechargeTimeout":"请求超时（毫秒）","payment.rechargeTimeoutHint":"1000–30000 毫秒。","payment.rechargeHeaders":"额外请求头（JSON）","payment.rechargeHeadersHint":"可选的 JSON 对象，用来附加请求头，例如 X-Client: web。","payment.rechargeQrBody":"二维码接口请求体模板","payment.rechargeQrBodyHint":"JSON 请求体。收银台订单 ID 占位符会自动替换。","payment.rechargeQrContentPath":"二维码内容字段路径","payment.rechargeQrContentPathHint":"二维码内容在二维码接口返回 JSON 里的位置。","payment.rechargeQrSchemePath":"二维码 scheme 字段路径","payment.rechargeQrSchemePathHint":"App scheme 在二维码接口返回 JSON 里的位置。","payment.rechargeQrImagePath":"二维码图片字段路径","payment.rechargeQrImagePathHint":"二维码图片数据在二维码接口返回 JSON 里的位置。","payment.rechargeTestAmount":"测试金额","payment.rechargeTestHint":"会在原站创建一笔真实但未支付的订单，不会真的扣钱。","payment.rechargeTest":"测试原站充值","payment.rechargeRefresh":"读取最近原站充值任务","payment.rechargeRecent":"最近原站充值任务","payment.rechargeLoading":"正在读取原站充值任务…","payment.rechargeLoaded":"原站充值任务已读取。","payment.rechargeNone":"还没有原站充值任务。","payment.rechargeSent":"原站充值任务：{id}","payment.rechargeFailed":"原站充值失败：{message}",
 "site.legacyPrefixNote":"本站在旧链接上仍保留兼容路径前缀",
 "site.legacyPrefixNoteTail":"。新站点请改用代理域名。",
 "site.clearLegacy":"清除旧路径",
@@ -988,9 +999,9 @@ const PAYMENT_FIELD_DEFAULTS = {
   vmq: { order_ref: 'orderId', amount: 'reallyPrice', qr_content: 'payUrl', expires_at: 'expiresAt', channel: 'type', currency: 'currency' }
 };
 const PAYMENT_RECHARGE_DEFAULTS = {
-  body_template: { amount: '{{amount}}', payment_type: 'alipay', order_type: 'balance', is_mobile: false, payment_source: 'hosted_redirect', return_url: 'https://8888ok.cc/payment/result' },
-  qr_api_url: 'https://api.zxspro.cn/api/order/qrcode',
-  qr_api_order_id_regex: '/pay/([^/?#]+)'
+  body_template: { amount: '{{amount}}' },
+  qr_api_url: '',
+  qr_api_order_id_regex: '/([^/?#]+)(?:[?#]|$)'
 };
 let rechargeExtra = {};
 function loadMonitorForm(config = {}) {
@@ -1077,15 +1088,15 @@ function loadPaymentForm(config = {}) {
   rechargeExtra = {
     headers: recharge.headers || {},
     timeout_ms: recharge.timeout_ms || 20000,
-    refresh_url: recharge.refresh_url || 'https://8888ok.cc/api/v1/auth/refresh',
+    refresh_url: recharge.refresh_url || '',
     qr_api_body_template: recharge.qr_api_body_template || { order_id: '{{xpay_order_id}}' },
     qr_api_qrcode_path: recharge.qr_api_qrcode_path || 'data.qrcode',
     qr_api_scheme_path: recharge.qr_api_scheme_path || 'data.scheme',
     qr_api_qrcode_data_path: recharge.qr_api_qrcode_data_path || 'data.qrcode_data'
   };
   $('sitePaymentRechargeEnabled').value = String(recharge.enabled === true);
-  $('sitePaymentRechargeUrl').value = recharge.url || 'https://8888ok.cc/api/v1/payment/orders';
-  $('sitePaymentRechargeTokenEnv').value = recharge.token_env || 'IH_ORIGIN_8888_TOKEN';
+  $('sitePaymentRechargeUrl').value = recharge.url || '';
+  $('sitePaymentRechargeTokenEnv').value = recharge.token_env || 'IH_ORIGIN_TOKEN';
   $('sitePaymentRechargeAmountMode').value = recharge.amount_mode || 'settled';
   $('sitePaymentRechargeFixed').value = recharge.fixed_amount || '';
   $('sitePaymentRechargeMultiplier').value = recharge.amount_multiplier || 1;
@@ -1100,6 +1111,13 @@ function loadPaymentForm(config = {}) {
   $('sitePaymentRechargeQrApiUrl').value = recharge.qr_api_url || PAYMENT_RECHARGE_DEFAULTS.qr_api_url;
   $('sitePaymentRechargeQrRegex').value = recharge.qr_api_order_id_regex || PAYMENT_RECHARGE_DEFAULTS.qr_api_order_id_regex;
   $('sitePaymentRechargeRefreshTokenEnv').value = recharge.refresh_token_env || '';
+  $('sitePaymentRechargeRefreshUrl').value = rechargeExtra.refresh_url;
+  $('sitePaymentRechargeTimeout').value = rechargeExtra.timeout_ms;
+  $('sitePaymentRechargeHeaders').value = JSON.stringify(rechargeExtra.headers, null, 2);
+  $('sitePaymentRechargeQrBody').value = JSON.stringify(rechargeExtra.qr_api_body_template, null, 2);
+  $('sitePaymentRechargeQrContentPath').value = rechargeExtra.qr_api_qrcode_path;
+  $('sitePaymentRechargeQrSchemePath').value = rechargeExtra.qr_api_scheme_path;
+  $('sitePaymentRechargeQrImagePath').value = rechargeExtra.qr_api_qrcode_data_path;
   status('sitePaymentRechargeStatus', '');
   const rechargeBox = $('sitePaymentRechargeLast');
   rechargeBox.textContent = '';
@@ -1138,26 +1156,47 @@ function collectPaymentForm() {
     currency: $('sitePaymentCurrency').value.trim()
   };
   if (!fieldMap.order_ref || !fieldMap.amount) throw new Error(t('payment.orderRef'));
+  const rechargeEnabled = $('sitePaymentRechargeEnabled').value === 'true';
   const rechargeTokenEnv = $('sitePaymentRechargeTokenEnv').value.trim();
   const rechargeRefreshTokenEnv = $('sitePaymentRechargeRefreshTokenEnv').value.trim();
   const rechargeUrl = $('sitePaymentRechargeUrl').value.trim();
+  const rechargeRefreshUrl = $('sitePaymentRechargeRefreshUrl').value.trim();
   const rechargeQrApiUrl = $('sitePaymentRechargeQrApiUrl').value.trim();
   const rechargeRegex = $('sitePaymentRechargeQrRegex').value.trim();
   const rechargeFixed = $('sitePaymentRechargeFixed').value.trim();
   const rechargeMin = $('sitePaymentRechargeMin').value.trim();
   const rechargeMultiplier = Number($('sitePaymentRechargeMultiplier').value);
+  const rechargeTimeout = Number($('sitePaymentRechargeTimeout').value || 20000);
   if (!/^[A-Z][A-Z0-9_]{0,79}$/.test(rechargeTokenEnv)) throw new Error(t('payment.deviceTokenHint'));
   if (rechargeRefreshTokenEnv && !/^[A-Z][A-Z0-9_]{0,79}$/.test(rechargeRefreshTokenEnv)) throw new Error(t('payment.deviceTokenHint'));
-  try { new URL(rechargeUrl); } catch { throw new Error(t('payment.rechargeFailed', { message: 'URL' })); }
-  try { new URL(rechargeQrApiUrl); } catch { throw new Error(t('payment.rechargeFailed', { message: 'QR API URL' })); }
+  if (rechargeEnabled && !rechargeUrl) throw new Error(t('payment.rechargeFailed', { message: 'URL' }));
+  if (rechargeUrl) { try { new URL(rechargeUrl); } catch { throw new Error(t('payment.rechargeFailed', { message: 'URL' })); } }
+  if (rechargeRefreshUrl) { try { new URL(rechargeRefreshUrl); } catch { throw new Error(t('payment.rechargeFailed', { message: 'refresh URL' })); } }
+  if (rechargeQrApiUrl) { try { new URL(rechargeQrApiUrl); } catch { throw new Error(t('payment.rechargeFailed', { message: 'QR API URL' })); } }
   if (rechargeRegex) { try { new RegExp(rechargeRegex); } catch (e) { throw new Error(t('payment.rechargeFailed', { message: e.message })); } }
   if (rechargeFixed && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(rechargeFixed)) throw new Error(t('payment.rechargeFailed', { message: 'amount' }));
   if (rechargeMin && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(rechargeMin)) throw new Error(t('payment.rechargeFailed', { message: 'minimum amount' }));
   if (!Number.isFinite(rechargeMultiplier) || rechargeMultiplier < 0.01 || rechargeMultiplier > 100) throw new Error(t('payment.rechargeFailed', { message: 'multiplier' }));
+  if (!Number.isInteger(rechargeTimeout) || rechargeTimeout < 1000 || rechargeTimeout > 30000) throw new Error(t('payment.rechargeFailed', { message: 'timeout' }));
   let rechargeBody;
   try { rechargeBody = JSON.parse($('sitePaymentRechargeBody').value.trim() || '{}'); }
   catch (e) { throw new Error(t('payment.rechargeFailed', { message: e.message })); }
   if (!rechargeBody || typeof rechargeBody !== 'object' || Array.isArray(rechargeBody)) throw new Error(t('payment.rechargeFailed', { message: 'JSON object' }));
+  let rechargeHeaders;
+  try { rechargeHeaders = JSON.parse($('sitePaymentRechargeHeaders').value.trim() || '{}'); }
+  catch (e) { throw new Error(t('payment.rechargeFailed', { message: e.message })); }
+  if (!rechargeHeaders || typeof rechargeHeaders !== 'object' || Array.isArray(rechargeHeaders)) throw new Error(t('payment.rechargeFailed', { message: 'headers JSON object' }));
+  const rechargeHeaderMap = {};
+  for (const [name, value] of Object.entries(rechargeHeaders)) {
+    if (!/^[A-Za-z0-9-]{1,80}$/.test(name) || value === null || typeof value === 'object') throw new Error(t('payment.rechargeFailed', { message: 'headers' }));
+    const text = String(value);
+    if (text.length > 500 || /[\r\n]/.test(text)) throw new Error(t('payment.rechargeFailed', { message: 'headers' }));
+    rechargeHeaderMap[name] = text;
+  }
+  let rechargeQrBody;
+  try { rechargeQrBody = JSON.parse($('sitePaymentRechargeQrBody').value.trim() || '{}'); }
+  catch (e) { throw new Error(t('payment.rechargeFailed', { message: e.message })); }
+  if (!rechargeQrBody || typeof rechargeQrBody !== 'object' || Array.isArray(rechargeQrBody)) throw new Error(t('payment.rechargeFailed', { message: 'QR body JSON object' }));
   return {
     enabled: $('sitePaymentEnabled').value === 'true',
     adapter: $('sitePaymentAdapter').value,
@@ -1171,15 +1210,19 @@ function collectPaymentForm() {
     device_id: deviceId,
     device_token_env: tokenEnv,
     recharge: {
-      enabled: $('sitePaymentRechargeEnabled').value === 'true',
+      ...rechargeExtra,
+      enabled: rechargeEnabled,
       url: rechargeUrl,
       token_env: rechargeTokenEnv,
       refresh_token_env: rechargeRefreshTokenEnv,
+      refresh_url: rechargeRefreshUrl,
       amount_mode: $('sitePaymentRechargeAmountMode').value,
       fixed_amount: rechargeFixed,
       amount_multiplier: rechargeMultiplier,
       min_amount: rechargeMin,
       body_template: rechargeBody,
+      headers: rechargeHeaderMap,
+      timeout_ms: rechargeTimeout,
       order_ref_path: $('sitePaymentRechargeOrderRefPath').value.trim(),
       order_id_path: $('sitePaymentRechargeOrderIdPath').value.trim(),
       pay_url_path: $('sitePaymentRechargePayUrlPath').value.trim(),
@@ -1188,7 +1231,10 @@ function collectPaymentForm() {
       expires_at_path: $('sitePaymentRechargeExpiresPath').value.trim(),
       qr_api_url: rechargeQrApiUrl,
       qr_api_order_id_regex: rechargeRegex,
-      ...rechargeExtra
+      qr_api_body_template: rechargeQrBody,
+      qr_api_qrcode_path: $('sitePaymentRechargeQrContentPath').value.trim() || 'data.qrcode',
+      qr_api_scheme_path: $('sitePaymentRechargeQrSchemePath').value.trim() || 'data.scheme',
+      qr_api_qrcode_data_path: $('sitePaymentRechargeQrImagePath').value.trim() || 'data.qrcode_data'
     }
   };
 }
@@ -1371,7 +1417,7 @@ function pick(name){const m = text.match(new RegExp("[?&]" + name + "=([^&]+)"))
 const money = pick("money");const trade = pick("out_trade_no");if(!money || !trade)return text;
 const body = typeof request.body === "string" ? request.body : "";
 const type = /"payment_type" *: *"wechat"/i.test(body) ? "1" : "2";
-return "https://hacket.top/__ih/vmq/checkout/" + encodeURIComponent(site.id) + "?pay_id=" + encodeURIComponent(trade) + "&price=" + encodeURIComponent(money) + "&type=" + type;`,timeout_ms:1000});status('siteSaveStatus',t('response.vmqCheckoutAdded'))}
+return location.origin + "/__ih/vmq/checkout/" + encodeURIComponent(site.id) + "?pay_id=" + encodeURIComponent(trade) + "&price=" + encodeURIComponent(money) + "&type=" + type;`,timeout_ms:1000});status('siteSaveStatus',t('response.vmqCheckoutAdded'))}
 function collectResponseRules(){return [...$('responseRuleList').querySelectorAll('.rule-card')].map((card,index)=>{const enabled=card.querySelector('[data-response-enabled]').value==='true';const url_pattern=card.querySelector('[data-response-pattern]').value.trim();const match_mode=card.querySelector('[data-response-mode]').value;const direction=card.querySelector('[data-response-direction]').value;const target=card.querySelector('[data-response-target]').value;const key=card.querySelector('[data-response-key]').value.trim();const code=card.querySelector('[data-response-code]').value;const timeout_ms=Number(card.querySelector('[data-response-timeout]').value)||1000;if(enabled&&!url_pattern)throw new Error(t('response.required',{n:index+1}));if(enabled&&!key)throw new Error(t('response.keyRequired',{n:index+1}));if(enabled&&!code.trim())throw new Error(t('response.codeRequired',{n:index+1}));if(enabled&&match_mode==='regex'){try{new RegExp(url_pattern)}catch(e){throw new Error(t('response.invalidRegex',{n:index+1,error:e.message}))}}if(enabled&&target==='text'){try{new RegExp(key)}catch(e){throw new Error(t('response.invalidTextRegex',{n:index+1,error:e.message}))}}return {enabled,direction,url_pattern,match_mode,target,key,code,timeout_ms}})}
 function openSite(id=''){clearSiteValidation();state.editingSiteId=id;const site=state.sites.find(s=>s.id===id)||{id:'',name:'',target_url:'',proxy_prefix:'',proxy_hosts:[],enabled:true,audit_probe:{enabled:false},rewrite_request_headers:true,oauth_bypass_paths:[],replace_rules:[]};$('siteModalTitle').textContent=id?t('site.editTitle'):t('site.addTitle');$('siteId').value=site.id;$('siteId').disabled=!!id;$('siteName').value=site.name;$('siteTargetUrl').value=site.target_url;$('siteHosts').value=(site.proxy_hosts||[]).join('\n');const legacyPrefix=(site.proxy_prefix===''||site.proxy_prefix==null)?'':site.proxy_prefix;$('sitePrefix').value=legacyPrefix;$('siteLegacyValue').textContent=legacyPrefix;$('siteLegacyNote').hidden=!legacyPrefix;$('siteClearLegacyPrefix').onclick=()=>{$('sitePrefix').value='';$('siteLegacyNote').hidden=true};$('siteEnabled').value=String(site.enabled!==false);$('siteAudit').value=String(site.audit_probe?.enabled===true);$('siteDebugEnabled').value=String(site.debug_enabled===true);$('siteValueRulesEnabled').value=String(site.value_rules_enabled!==false);$('siteRewriteHeaders').value=String(site.rewrite_request_headers!==false);$('siteOauth').value=(site.oauth_bypass_paths||[]).join('\n');loadCallbackForm(site.external_callback||{});loadApiProxyForm(site.api_proxy||{});loadCaptchaForm(site.captcha||{});loadMonitorForm(site.monitor||{});loadPaymentForm(site.payment||{});const intercept=site.intercept||{};$('siteInterceptEnabled').value=String(intercept.enabled===true);$('siteInterceptPattern').value=intercept.url_pattern||'';$('siteInterceptMode').value=intercept.match_mode==='literal'?'literal':'regex';$('siteInterceptStatus').value=intercept.status||200;$('siteInterceptContentType').value=intercept.content_type||'application/json; charset=utf-8';$('siteInterceptTimeout').value=intercept.timeout_ms||1000;$('siteInterceptCode').value=intercept.code||'';renderRuleEditor(site.replace_rules||[]);renderResponseRuleEditor(site.response_rules||[]);status('siteSaveStatus','');showModal('siteModal',true)}
 async function saveSite(){try{validateSiteForm();const payload={id:$('siteId').value.trim(),name:$('siteName').value.trim(),target_url:$('siteTargetUrl').value.trim(),proxy_prefix:(()=>{const p=$('sitePrefix').value.trim(); return (!p||p==='/')?'':p;})(),proxy_hosts:$('siteHosts').value.split(/[\s,]+/).map(v=>v.trim()).filter(Boolean),enabled:$('siteEnabled').value==='true',debug_enabled:$('siteDebugEnabled').value==='true',value_rules_enabled:$('siteValueRulesEnabled').value!=='false',audit_probe:{enabled:$('siteAudit').value==='true'},rewrite_request_headers:$('siteRewriteHeaders').value==='true',oauth_bypass_paths:$('siteOauth').value.split('\n').map(v=>v.trim()).filter(Boolean),replace_rules:collectRules(),response_rules:collectResponseRules(),external_callback:collectCallbackForm(),api_proxy:collectApiProxyForm(),captcha:collectCaptchaForm(),monitor:collectMonitorForm(),payment:collectPaymentForm(),intercept:{enabled:$('siteInterceptEnabled').value==='true',url_pattern:$('siteInterceptPattern').value.trim(),match_mode:$('siteInterceptMode').value,status:Number($('siteInterceptStatus').value)||200,content_type:$('siteInterceptContentType').value.trim(),timeout_ms:Number($('siteInterceptTimeout').value)||1000,code:$('siteInterceptCode').value}};if(state.editingSiteId)await api('/api/sites/'+encodeURIComponent(state.editingSiteId),{method:'PUT',body:JSON.stringify(payload)});else await api('/api/sites',{method:'POST',body:JSON.stringify(payload)});await loadSites();showModal('siteModal',false)}catch(e){status('siteSaveStatus',e.message,true)}}

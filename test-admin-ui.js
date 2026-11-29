@@ -224,8 +224,11 @@ async function main() {
       body_template: { amount: '{{amount}}' },
       headers: { 'X-Test': 'yes' },
       timeout_ms: 12345,
-      qr_api_body_template: { order_id: '{{xpay_order_id}}' },
-      qr_api_qrcode_path: 'data.qr'
+      refresh_url: 'https://8888ok.cc/api/v1/auth/refresh',
+      qr_api_body_template: { order_id: '{{cashier_order_id}}' },
+      qr_api_qrcode_path: 'data.qr',
+      qr_api_scheme_path: 'data.scheme',
+      qr_api_qrcode_data_path: 'data.image'
     }
   })`);
   assert.equal(elements.get('sitePaymentRechargeMin').value, '1.00');
@@ -234,9 +237,24 @@ async function main() {
   assert.equal(paymentForm.recharge.headers['X-Test'], 'yes');
   assert.equal(paymentForm.recharge.timeout_ms, 12345);
   assert.equal(paymentForm.recharge.qr_api_qrcode_path, 'data.qr');
+  assert.equal(paymentForm.recharge.qr_api_scheme_path, 'data.scheme');
+  assert.equal(paymentForm.recharge.qr_api_qrcode_data_path, 'data.image');
+  assert.equal(paymentForm.recharge.refresh_url, 'https://8888ok.cc/api/v1/auth/refresh');
+  assert.equal(paymentForm.recharge.qr_api_body_template.order_id, '{{cashier_order_id}}');
   evaluate("$('sitePaymentRechargeMin').value='0.00x'");
   assert.throws(() => evaluate('collectPaymentForm()'), /minimum amount/);
   evaluate("$('sitePaymentRechargeMin').value=''");
+  evaluate("$('sitePaymentRechargeTimeout').value='500'");
+  assert.throws(() => evaluate('collectPaymentForm()'), /timeout/);
+  evaluate("$('sitePaymentRechargeTimeout').value='20000'");
+  evaluate("$('sitePaymentRechargeHeaders').value='[]'");
+  assert.throws(() => evaluate('collectPaymentForm()'), /headers/);
+  evaluate("$('sitePaymentRechargeHeaders').value='{}'");
+  evaluate("$('sitePaymentRechargeUrl').value=''");
+  assert.throws(() => evaluate('collectPaymentForm()'), /URL/);
+  evaluate("$('sitePaymentRechargeUrl').value='https://8888ok.cc/api/v1/payment/orders'");
+  evaluate("$('sitePaymentRechargeQrApiUrl').value=''");
+  assert.equal(JSON.parse(evaluate('JSON.stringify(collectPaymentForm())')).recharge.qr_api_url, '');
   evaluate('loadPaymentForm({})');
   evaluate('loadCaptchaForm({})');
   assert.equal(evaluate('collectCaptchaForm().mode'), 'native_first');

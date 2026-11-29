@@ -275,7 +275,9 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 
 进入「站点 → 编辑站点 → 支付自动化 → VMQ 到账后再给原站充值」。
 
-| 字段 | 含义 | 8888ok 示例 |
+8888ok 只是示例，不是代码固定目标。每个站点都可以填自己的下单 URL、Token 变量名、请求体、字段路径和二维码接口；这些值都保存在站点配置里。
+
+| 字段 | 含义 | 8888ok 示例（仅示例） |
 |---|---|---|
 | 开启原站充值 | 总开关 | 开 |
 | 原站下单接口 URL | 创建充值订单的 API | `https://8888ok.cc/api/v1/payment/orders` |
@@ -294,6 +296,13 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 | 过期时间字段路径 | 订单过期时间 | `expires_at` |
 | 二维码接口 URL | 原站只给收银台页面时，用它换二维码 | `https://api.zxspro.cn/api/order/qrcode` |
 | 二维码接口订单 ID 正则 | 从收银台 URL 里取订单号 | `/pay/([^/?#]+)` |
+| 刷新 URL | 可选，401 时用它刷新 Token | `https://8888ok.cc/api/v1/auth/refresh` |
+| 请求超时（毫秒） | 1000–30000 | `20000` |
+| 额外请求头（JSON） | 可选，按站点附加请求头 | `{}` |
+| 二维码接口请求体模板 | 支持 `{{xpay_order_id}}` / `{{cashier_order_id}}` | `{ "order_id": "{{xpay_order_id}}" }` |
+| 二维码内容路径 | 二维码接口返回里的二维码字段 | `data.qrcode` |
+| 二维码 scheme 路径 | 二维码接口返回里的 scheme 字段 | `data.scheme` |
+| 二维码图片路径 | 二维码接口返回里的图片字段 | `data.qrcode_data` |
 
 8888ok 的下单请求体：
 
@@ -314,7 +323,7 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 { "order_id": "{{xpay_order_id}}" }
 ```
 
-这里的 `{{xpay_order_id}}` 是从 `pay_url` 跳转后的 `/pay/<收银台订单号>` 里提取的，不是原站响应里的 `order_id`。
+这里的 `{{xpay_order_id}}` 是从 `pay_url` 跳转后的 `/pay/<收银台订单号>` 里提取的，不是原站响应里的 `order_id`。`{{cashier_order_id}}` 是同一个值的别名，方便不同站点命名。
 
 ### 3. 金额怎么控
 
@@ -406,7 +415,36 @@ systemctl restart iframe-host
 
 ---
 
-## 四、生产部署清单
+## 四、可移植性与部署到别的服务器
+
+### 1. 框架层是通用的
+
+- 多站点、域名路由、后台配置、支付任务、原站充值、手机助手都不绑定 8888ok。
+- 每个站点有自己的 `target_url`、`proxy_hosts`、支付适配器、字段映射、原站下单 URL、Token 环境变量、请求体和二维码接口。
+- 后台选项都是活的：开关、金额模式、字段路径、二维码接口、超时、额外请求头、二维码接口请求体都可以按站点修改。
+
+### 2. 支付协议层不是万能适配
+
+- 8888ok 的 `/api/v1/payment/orders`、XPAY 收银台、`/api/order/qrcode` 只是当前配置示例。
+- 换站点要填对应 URL、字段路径、请求体和二维码接口；协议差异大时需要新增 adapter 或调整字段映射，不是所有站点零代码兼容。
+- 如果原站返回的二维码字段、收银台 URL 规则不同，优先用后台的字段路径和正则改，不要改源码。
+
+### 3. 换服务器清单
+
+- Node 20+，执行 `npm ci`。
+- 自己的 `config.json`（可从 `config.example.json` 复制），不要直接复用别人的生产配置。
+- 自己的 systemd、Nginx、证书和域名解析。
+- 自己的环境变量密钥：原站 Token、VMQ 通信密钥、设备 token、PushPlus token。
+- 手机 APK 重新配对到新服务器（服务器地址、设备 token、HTTP/HTTPS 要一致）。
+- 可选迁移状态文件：`payment-state.json`、`callback-state.json`、`origin-recharge-state.json`。
+
+### 4. 当前边界
+
+- 当前不支持自动支付原站二维码。手机助手只负责打开原站二维码/支付页，最终付款仍需要用户确认。
+- 原站充值依赖原站自己的下单 API；没有 API 的站点需要额外的浏览器/手机自动化，当前代码没有做。
+- 不同站点的支付协议差异较大时，需要新增 adapter；后台配置能覆盖字段映射和请求格式，但不能凭空适配不存在的接口。
+
+## 五、生产部署清单
 
 1. 上传新增文件：
 
@@ -462,7 +500,7 @@ curl -s http://127.0.0.1:3030/__ih/payment/capture.js | head
 
 ---
 
-## 五、常见问题
+## 六、常见问题
 
 **Q：监控一直不发消息？**
 先看状态里的 `last.ok` 和 `last.error`；再看 `token_configured` 是否为 `true`。首次只建基线，不推送。

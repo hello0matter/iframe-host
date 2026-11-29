@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>固定二维码 · VMQ</title>
+<style>
+:root{--bg:#070d17;--card:#0f1828;--card2:#131f33;--line:#22314a;--ink:#e8eefb;--muted:#8ea0ba;--accent:#22d3ee;--accent2:#38bdf8;--danger:#fb7185;--ok:#34d399}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#0e2a44 0,var(--bg) 55%);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;min-height:100vh}
+a{color:inherit;text-decoration:none}.shell{max-width:1180px;margin:0 auto;padding:24px 18px 60px}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;letter-spacing:.3px}.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--accent),#0ea5e9);display:grid;place-items:center;color:#04121d;font-weight:900;font-size:19px;box-shadow:0 8px 26px #22d3ee33}
+.nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}.nav a{padding:8px 12px;border-radius:9px;color:var(--muted);font-weight:600;font-size:13px}.nav a:hover{background:#152238;color:var(--ink)}.nav a.on{background:#0e2a3d;color:var(--accent)}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}.head h1{margin:0;font-size:26px;letter-spacing:.2px}.sub{color:var(--muted);margin-top:4px;font-size:13px}
+.btn{border:0;border-radius:10px;padding:10px 16px;font:700 13px system-ui,"Microsoft YaHei";cursor:pointer;background:linear-gradient(135deg,var(--accent),#0ea5e9);color:#04121d;box-shadow:0 6px 18px #22d3ee22}.btn:hover{filter:brightness(1.06)}.btn.ghost{background:#152238;color:var(--ink);box-shadow:none;border:1px solid var(--line)}.btn.danger{background:#3a1520;color:var(--danger);box-shadow:none;border:1px solid #5b2432}.btn:disabled{opacity:.55;cursor:not-allowed}
+.card{background:linear-gradient(180deg,#101b2c,#0d1625);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 18px 50px #0008}
+table{width:100%;border-collapse:collapse}.th{background:#0c1524;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.09em;font-weight:800}.th th,.td td{padding:13px 14px;text-align:left;border-bottom:1px solid #1a2740;vertical-align:middle}.td:hover{background:#122036}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all;max-width:460px;color:#cfe0f7}.qr{width:76px;height:76px;background:#fff;border-radius:10px;padding:5px;display:grid;place-items:center}.qr img{width:100%;height:100%;object-fit:contain}.price{color:var(--accent);font-weight:800}.tag{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:800}.tag.wx{background:#0f3a2c;color:#4ade80}.tag.ali{background:#0e2f45;color:#38bdf8}.acts{display:flex;gap:6px;justify-content:flex-end}
+.empty{padding:48px 20px;text-align:center;color:var(--muted)}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+.mask{position:fixed;inset:0;background:#02060db8;backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:18px;z-index:30}.mask.show{display:flex}
+.modal{width:min(860px,100%);background:linear-gradient(180deg,#111d2f,#0c1524);border:1px solid #2a3d5c;border-radius:18px;padding:20px;box-shadow:0 30px 80px #000c;max-height:92vh;overflow:auto}
+.modal h3{margin:0 0 2px;font-size:19px}.modal .sub{margin-bottom:16px}.grid{display:grid;grid-template-columns:1fr 210px;gap:18px}@media(max-width:700px){.grid{grid-template-columns:1fr}.nav{margin-left:0}.mono{max-width:200px}}
+label.f{display:block;margin-bottom:12px;font-weight:700;font-size:12px;color:#b9c8de}label.f span{display:block;margin-bottom:6px}
+input[type=text],textarea{width:100%;background:#0a1422;border:1px solid #263956;color:var(--ink);border-radius:10px;padding:10px 12px;font:inherit;outline:none}input[type=text]:focus,textarea:focus{border-color:#2f6f8a;box-shadow:0 0 0 3px #22d3ee1a}textarea{resize:vertical;min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.upload{display:flex;align-items:center;justify-content:center;gap:8px;border:1px dashed #2c405e;border-radius:10px;padding:11px;color:var(--muted);cursor:pointer;font-size:12px;font-weight:700}.upload:hover{border-color:#3a7f99;color:var(--ink)}
+.preview{aspect-ratio:1;background:#fff;border-radius:14px;padding:10px;display:grid;place-items:center;min-height:180px}.preview img{width:100%;height:100%;object-fit:contain}.preview .ph{color:#9aa7b8;font-size:12px}
+.foot{display:flex;justify-content:flex-end;gap:9px;margin-top:16px}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:#0f2438;border:1px solid #2b4a66;color:var(--ink);padding:11px 18px;border-radius:12px;font-weight:700;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:90vw}.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}.toast.err{border-color:#6b2733;color:#ffd1d8;background:#2a1119}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div class="brand"><div class="logo">V</div><div>VMQ 管理后台<div style="font-size:11px;color:var(--muted);font-weight:600">实时支付控制台</div></div></div>
+    <nav class="nav">
+      <a href="/vmq/dashboard">首页</a>
+      <a href="/vmq/orders">订单</a>
+      <a id="navWechat" href="/vmq/qrcodes/wechat">微信二维码</a>
+      <a id="navAlipay" href="/vmq/qrcodes/alipay">支付宝二维码</a>
+      <a href="/vmq/monitor">监听端</a>
+      <a href="/vmq/settings">系统设置</a>
+    </nav>
+  </div>
+  <div class="head">
+    <div><h1 id="title">固定二维码</h1><div class="sub" id="subtitle">固定金额二维码，用于 VMQ 收款匹配</div></div>
+    <button class="btn" id="addBtn">＋ 新建二维码</button>
+  </div>
+  <div class="card">
+    <table>
+      <thead class="th"><tr><th>二维码内容</th><th>二维码图片</th><th>金额</th><th>类型</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody class="td" id="rows"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+    <div class="pager"><span id="total">共 0 条</span><div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="prev">上一页</button><span id="pageText">1 / 1</span><button class="btn ghost" id="next">下一页</button></div></div>
+  </div>
+</div>
+
+<div class="mask" id="mask">
+  <form class="modal" id="form">
+    <h3 id="formTitle">新建二维码</h3><div class="sub" id="formSub">支付宝</div>
+    <div class="grid">
+      <div>
+        <label class="f"><span>金额（元）</span><input type="text" id="price" placeholder="例如 10.00" autocomplete="off"></label>
+        <label class="f"><span>二维码内容</span><textarea id="payUrl" placeholder="粘贴二维码识别出来的内容，例如 https://qr.alipay.com/..."></textarea></label>
+        <label class="upload">上传二维码图片自动识别<input type="file" id="file" accept="image/*" style="display:none"></label>
+      </div>
+      <div><div style="font-size:12px;font-weight:700;color:#b9c8de;margin-bottom:6px">二维码预览</div><div class="preview" id="preview"><div class="ph">等待内容</div></div></div>
+    </div>
+    <div class="foot"><button type="button" class="btn ghost" id="cancel">取消</button><button type="submit" class="btn" id="save">保存</button></div>
+  </form>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(function () {
+  'use strict';
+  var isWechat = location.pathname.indexOf('wechat') >= 0;
+  var type = isWechat ? 1 : 2;
+  var typeName = isWechat ? '微信' : '支付宝';
+  var page = 1, limit = 20, total = 0, rows = [], editing = null, saving = false;
+  var byId = function (id) { return document.getElementById(id); };
+  document.title = typeName + '固定二维码 · VMQ';
+  byId('title').textContent = typeName + '固定二维码';
+  byId('subtitle').textContent = '固定金额' + typeName + '二维码，用于 VMQ 收款匹配';
+  byId('formTitle').textContent = '新建' + typeName + '二维码';
+  byId('formSub').textContent = typeName;
+  byId(isWechat ? 'navWechat' : 'navAlipay').className = 'on';
+
+  function toast(text, bad) {
+    var el = byId('toast'); el.textContent = text; el.className = 'toast show' + (bad ? ' err' : '');
+    clearTimeout(toast.timer); toast.timer = setTimeout(function () { el.className = 'toast'; }, 2600);
+  }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+  function qrSrc(content) { return '/vmq-api/enQrcode?url=' + encodeURIComponent(content); }
+  async function api(path, options) {
+    options = options || {};
+    var headers = Object.assign({}, options.headers || {});
+    var token = localStorage.getItem('csrfToken');
+    if (token) headers['X-CSRF-Token'] = token;
+    var res = await fetch('/vmq-api' + path, Object.assign({}, options, { headers: headers, credentials: 'same-origin' }));
+    if (res.status === 401) { localStorage.removeItem('csrfToken'); location.href = '/vmq/login'; return new Promise(function () {}); }
+    var data;
+    try { data = await res.json(); } catch (e) { throw new Error('HTTP ' + res.status); }
+    if (!res.ok) throw new Error((data && (data.msg || data.message)) || ('HTTP ' + res.status));
+    return data;
+  }
+  function formBody(obj) {
+    var body = new URLSearchParams();
+    Object.keys(obj).forEach(function (k) { if (obj[k] != null) body.set(k, String(obj[k])); });
+    return body;
+  }
+  function render() {
+    var html = '';
+    if (!rows.length) {
+      html = '<tr><td colspan="5" class="empty">还没有固定二维码，点右上角“新建二维码”添加。</td></tr>';
+    } else {
+      rows.forEach(function (row) {
+        html += '<tr>' +
+          '<td class="mono">' + esc(row.payUrl) + '</td>' +
+          '<td><div class="qr">' + (row.payUrl ? '<img loading="lazy" alt="二维码" src="' + esc(qrSrc(row.payUrl)) + '">' : '') + '</div></td>' +
+          '<td class="price">¥' + Number(row.price || 0).toFixed(2) + '</td>' +
+          '<td><span class="tag ' + (isWechat ? 'wx' : 'ali') + '">' + typeName + '</span></td>' +
+          '<td><div class="acts"><button class="btn ghost" data-edit="' + esc(row.id) + '">编辑</button><button class="btn danger" data-del="' + esc(row.id) + '">删除</button></div></td>' +
+        '</tr>';
+      });
+    }
+    byId('rows').innerHTML = html;
+    var pages = Math.max(1, Math.ceil(total / limit));
+    byId('pageText').textContent = page + ' / ' + pages;
+    byId('total').textContent = '共 ' + total + ' 条';
+    byId('prev').disabled = page <= 1;
+    byId('next').disabled = page >= pages;
+    byId('rows').querySelectorAll('[data-edit]').forEach(function (btn) {
+      btn.onclick = function () { var row = rows.find(function (r) { return String(r.id) === btn.getAttribute('data-edit'); }); if (row) openForm(row); };
+    });
+    byId('rows').querySelectorAll('[data-del]').forEach(function (btn) {
+      btn.onclick = function () { remove(btn.getAttribute('data-del')); };
+    });
+  }
+  async function load() {
+    try {
+      var data = await api('/admin/getPayQrcodes?page=' + page + '&limit=' + limit + '&type=' + type);
+      if (data.code === 0) { rows = Array.isArray(data.data) ? data.data : []; total = Number(data.count || 0); render(); }
+      else toast(data.msg || '读取失败', true);
+    } catch (e) { byId('rows').innerHTML = '<tr><td colspan="5" class="empty">读取失败：' + esc(e.message) + '</td></tr>'; toast(e.message, true); }
+  }
+  function updatePreview() {
+    var value = byId('payUrl').value.trim();
+    byId('preview').innerHTML = value ? '<img alt="二维码预览" src="' + esc(qrSrc(value)) + '">' : '<div class="ph">等待内容</div>';
+  }
+  function openForm(row) {
+    editing = row || null;
+    byId('formTitle').textContent = row ? '编辑' + typeName + '二维码' : '新建' + typeName + '二维码';
+    byId('price').value = row ? String(row.price || '') : '';
+    byId('payUrl').value = row ? String(row.payUrl || '') : '';
+    byId('file').value = '';
+    updatePreview();
+    byId('mask').classList.add('show');
+    byId('price').focus();
+  }
+  function closeForm() { byId('mask').classList.remove('show'); editing = null; }
+  async function save(event) {
+    event.preventDefault();
+    if (saving) return;
+    var price = byId('price').value.trim();
+    var payUrl = byId('payUrl').value.trim();
+    if (!price || !payUrl) return toast('请填写金额和二维码内容', true);
+    saving = true; byId('save').disabled = true;
+    try {
+      var body = formBody({ price: price, payUrl: payUrl, type: type });
+      var data;
+      if (editing) { body.set('id', String(editing.id)); data = await api('/admin/updatePayQrcode', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body }); }
+      else data = await api('/admin/addPayQrcode', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body });
+      if (data.code === 1) { toast(data.msg || '保存成功'); closeForm(); await load(); }
+      else toast(data.msg || '保存失败', true);
+    } catch (e) { toast(e.message, true); }
+    finally { saving = false; byId('save').disabled = false; }
+  }
+  async function remove(id) {
+    if (!confirm('确定删除这条固定二维码吗？')) return;
+    try {
+      var data = await api('/admin/delPayQrcode', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: formBody({ id: id }) });
+      if (data.code === 1) { toast(data.msg || '已删除'); if (rows.length === 1 && page > 1) page -= 1; await load(); }
+      else toast(data.msg || '删除失败', true);
+    } catch (e) { toast(e.message, true); }
+  }
+  async function decodeFile(file) {
+    if (!file) return;
+    var body = new FormData(); body.append('file', file);
+    toast('正在识别二维码…');
+    try {
+      var data = await api('/deQrcode2', { method: 'POST', body: body });
+      if (data.code === 1 && data.data) { byId('payUrl').value = data.data; updatePreview(); toast(data.msg || '识别成功'); }
+      else toast(data.msg || '识别失败', true);
+    } catch (e) { toast(e.message, true); }
+  }
+  byId('addBtn').onclick = function () { openForm(null); };
+  byId('cancel').onclick = closeForm;
+  byId('form').onsubmit = save;
+  byId('payUrl').oninput = updatePreview;
+  byId('file').onchange = function () { decodeFile(this.files && this.files[0]); };
+  byId('prev').onclick = function () { if (page > 1) { page -= 1; load(); } };
+  byId('next').onclick = function () { if (page * limit < total) { page += 1; load(); } };
+  byId('mask').onclick = function (e) { if (e.target === byId('mask')) closeForm(); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeForm(); });
+  if (!localStorage.getItem('csrfToken')) location.href = '/vmq/login';
+  else load();
+})();
+</script>
+</body>
+</html>

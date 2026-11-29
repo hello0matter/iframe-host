@@ -69,6 +69,8 @@ const site = {
       url: 'https://8888ok.cc/api/v1/payment/orders',
       token_env: 'IH_ORIGIN_8888_TOKEN',
       refresh_token_env: 'IH_ORIGIN_8888_REFRESH_TOKEN',
+      qr_api_url: 'https://api.zxspro.cn/api/order/qrcode',
+      qr_api_order_id_regex: '/pay/([^/?#]+)',
       amount_mode: 'settled',
       amount_multiplier: 1,
       body_template: {
@@ -84,6 +86,14 @@ const site = {
 };
 
 async function main() {
+  const portableDefaults = normalizePaymentConfig({}).recharge;
+  assert.equal(portableDefaults.enabled, false);
+  assert.equal(portableDefaults.url, '');
+  assert.equal(portableDefaults.token_env, 'IH_ORIGIN_TOKEN');
+  assert.equal(portableDefaults.refresh_url, '');
+  assert.equal(portableDefaults.qr_api_url, '');
+  assert.equal(portableDefaults.qr_api_order_id_regex, '/([^/?#]+)(?:[?#]|$)');
+  assert.throws(() => normalizePaymentConfig({ recharge: { enabled: true } }), /URL is required/);
   assert.equal(site.payment.recharge.enabled, true);
   assert.equal(site.payment.recharge.amount_mode, 'settled');
   assert.equal(site.payment.recharge.qr_api_order_id_regex, '/pay/([^/?#]+)');

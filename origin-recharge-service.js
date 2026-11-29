@@ -133,12 +133,13 @@ function createOriginRechargeService(options = {}) {
     return { status: response.status, ok: response.ok, url: response.url, text, json };
   }
   async function refreshAccessToken(site, config) {
+    if (!config.refresh_url) throw new OriginRechargeError('ORIGIN_REFRESH_URL_MISSING', 'Origin refresh URL is not configured', 409);
     const current = state.tokens[site.id] || {};
     const refreshToken = current.refresh_token || (config.refresh_token_env ? env[config.refresh_token_env] : '');
     if (!refreshToken) throw new OriginRechargeError('ORIGIN_REFRESH_TOKEN_MISSING', 'Origin refresh token is not configured', 409);
     const response = await request(config.refresh_url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { ...(config.headers || {}), 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
     }, config.timeout_ms);
     if (!response.ok || !response.json) throw new OriginRechargeError('ORIGIN_AUTH_REFRESH_FAILED', 'Origin token refresh failed HTTP ' + response.status, 502);
@@ -161,8 +162,9 @@ function createOriginRechargeService(options = {}) {
       ...extra,
     };
   }
-  function authHeaders(token) {
+  function authHeaders(token, config) {
     return browserHeaders({
+      ...((config && config.headers) || {}),
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'Accept-Language': 'zh-CN',
@@ -236,10 +238,10 @@ function createOriginRechargeService(options = {}) {
       const body = renderValue(config.body_template, vars);
       let token = tokenFor(site.id);
       if (!token) throw new OriginRechargeError('ORIGIN_TOKEN_MISSING', 'Origin access token is not configured', 409);
-      let response = await request(config.url, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(body) }, config.timeout_ms);
+      let response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: JSON.stringify(body) }, config.timeout_ms);
       if (response.status === 401) {
         token = await refreshAccessToken(site, config);
-        response = await request(config.url, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(body) }, config.timeout_ms);
+        response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: JSON.stringify(body) }, config.timeout_ms);
       }
       if (!response.ok || !response.json) {
         throw new OriginRechargeError('ORIGIN_ORDER_HTTP_' + response.status, responseMessage(response.json, 'Origin order HTTP ' + response.status), 502);
@@ -275,7 +277,8 @@ function createOriginRechargeService(options = {}) {
       try { match = page.url.match(new RegExp(config.qr_api_order_id_regex)); } catch {}
       xpayOrderId = String(match && match[1] ? match[1] : '').trim();
       if (!xpayOrderId) throw new OriginRechargeError('ORIGIN_PAY_ORDER_ID_MISSING', 'Cannot find the cashier order ID from the pay page URL', 502);
-      const qrBody = renderValue(config.qr_api_body_template, { ...vars, xpay_order_id: xpayOrderId, origin_order_ref: originRef });
+      if (!config.qr_api_url) throw new OriginRechargeError('ORIGIN_QR_API_URL_MISSING', 'QR API URL is not configured', 409);
+      const qrBody = renderValue(config.qr_api_body_template, { ...vars, xpay_order_id: xpayOrderId, cashier_order_id: xpayOrderId, origin_order_ref: originRef });
       const qrResponse = await request(config.qr_api_url, {
         method: 'POST',
         headers: browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }),

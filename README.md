@@ -95,7 +95,11 @@ python ops\deploy\deploy-yudao-admin.py
 3. 服务器跟随原站 `pay_url` 到收银台，调用二维码接口拿到原站真实二维码。
 4. 二维码作为 `origin:<原站订单号>` 支付任务下发给手机助手。
 
-金额支持跟随到账、倍数、固定金额和最低金额；原站 Token 只放服务器环境变量。详细字段、8888ok 示例、测试和排查见 [docs/SITE_MONITOR_AND_PAYMENTS.md](docs/SITE_MONITOR_AND_PAYMENTS.md)。
+金额支持跟随到账、倍数、固定金额和最低金额；原站 Token 只放服务器环境变量。原站下单 URL、请求体、字段路径、二维码接口、刷新 URL、超时和额外请求头都按站点保存，8888ok 只是示例，不是代码固定目标。
+
+这套系统可以部署到别的服务器：多站点、域名路由、后台配置、支付任务和手机助手都不绑定 8888ok。换站点时通常只需要在后台改配置；如果支付协议差异很大，才需要新增 adapter。部署到新服务器需要 Node 20+、自己的 `config.json`、systemd/Nginx/证书、自己的环境变量密钥，并把手机 APK 重新配对到新服务器。
+
+当前**不支持自动支付原站二维码**：手机助手只负责打开原站二维码或支付页，最终付款仍需要用户确认。详细字段、8888ok 示例、可移植性清单、测试和排查见 [docs/SITE_MONITOR_AND_PAYMENTS.md](docs/SITE_MONITOR_AND_PAYMENTS.md)。
 
 ## 安全
 

@@ -19,11 +19,6 @@ class PaymentError extends Error {
 const ORIGIN_AMOUNT_MODES = new Set(['settled', 'fixed']);
 const DEFAULT_RECHARGE_BODY = Object.freeze({
   amount: '{{amount}}',
-  payment_type: 'alipay',
-  order_type: 'balance',
-  is_mobile: false,
-  payment_source: 'hosted_redirect',
-  return_url: 'https://8888ok.cc/payment/result',
 });
 
 function configuredUrl(value, label, allowLoopback = true) {
@@ -60,7 +55,7 @@ function normalizeOriginRecharge(raw) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const amountMode = ORIGIN_AMOUNT_MODES.has(source.amount_mode) ? source.amount_mode : 'settled';
   const tokenEnv = typeof source.token_env === 'string' && source.token_env.trim()
-    ? source.token_env.trim() : 'IH_ORIGIN_8888_TOKEN';
+    ? source.token_env.trim() : 'IH_ORIGIN_TOKEN';
   if (!ENV_NAME.test(tokenEnv)) throw new Error('payment: invalid origin token environment variable');
   const refreshTokenEnv = typeof source.refresh_token_env === 'string' ? source.refresh_token_env.trim() : '';
   if (refreshTokenEnv && !ENV_NAME.test(refreshTokenEnv)) throw new Error('payment: invalid origin refresh token environment variable');
@@ -86,12 +81,17 @@ function normalizeOriginRecharge(raw) {
   }
   const timeout = Number(source.timeout_ms ?? 20000);
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 30000) throw new Error('payment: invalid origin timeout');
+  const enabled = source.enabled === true;
+  const urlText = typeof source.url === 'string' ? source.url.trim() : '';
+  if (enabled && !urlText) throw new Error('payment: origin order URL is required when recharge is enabled');
+  const refreshText = typeof source.refresh_url === 'string' ? source.refresh_url.trim() : '';
+  const qrApiText = typeof source.qr_api_url === 'string' ? source.qr_api_url.trim() : '';
   return {
-    enabled: source.enabled === true,
-    url: configuredUrl(source.url || 'https://8888ok.cc/api/v1/payment/orders', 'origin order URL'),
+    enabled,
+    url: urlText ? configuredUrl(urlText, 'origin order URL') : '',
     token_env: tokenEnv,
     refresh_token_env: refreshTokenEnv,
-    refresh_url: configuredUrl(source.refresh_url || 'https://8888ok.cc/api/v1/auth/refresh', 'origin refresh URL'),
+    refresh_url: refreshText ? configuredUrl(refreshText, 'origin refresh URL') : '',
     amount_mode: amountMode,
     fixed_amount: fixedAmount,
     amount_multiplier: multiplier,
@@ -105,8 +105,8 @@ function normalizeOriginRecharge(raw) {
     qr_content_path: configuredPath(source.qr_content_path || 'qr_code', 'origin QR content path'),
     pay_amount_path: configuredPath(source.pay_amount_path || 'pay_amount', 'origin paid amount path'),
     expires_at_path: configuredPath(source.expires_at_path || 'expires_at', 'origin expiry path'),
-    qr_api_url: configuredUrl(source.qr_api_url || 'https://api.zxspro.cn/api/order/qrcode', 'QR API URL'),
-    qr_api_order_id_regex: configuredRegex(source.qr_api_order_id_regex || '/pay/([^/?#]+)', 'QR API order ID regex'),
+    qr_api_url: qrApiText ? configuredUrl(qrApiText, 'QR API URL') : '',
+    qr_api_order_id_regex: configuredRegex(source.qr_api_order_id_regex || '/([^/?#]+)(?:[?#]|$)', 'QR API order ID regex'),
     qr_api_body_template: source.qr_api_body_template && typeof source.qr_api_body_template === 'object' && !Array.isArray(source.qr_api_body_template)
       ? source.qr_api_body_template : { order_id: '{{xpay_order_id}}' },
     qr_api_qrcode_path: configuredPath(source.qr_api_qrcode_path || 'data.qrcode', 'QR API QR content path'),
