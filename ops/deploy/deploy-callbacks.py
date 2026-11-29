@@ -15,7 +15,7 @@ FILES = [
     'callback-routes.js', 'callback-script-worker.js', 'check-config.js',
     'package.json', 'package-lock.json', 'public/admin.html', 'public/captcha-client.js',
     'public/callback-admin.js', 'public/callback-browser.html',
-    'site-monitor.js', 'payment-service.js', 'payment-routes.js',
+    'site-monitor.js', 'payment-service.js', 'payment-routes.js', 'cert-issue.js',
     'payment-adapters/index.js', 'payment-adapters/generic.js', 'payment-adapters/xp-pay.js', 'payment-adapters/vmq.js',
     'public/payment-capture.js', 'docs/SITE_MONITOR_AND_PAYMENTS.md',
     'docs/IFRAME_HOST_OPERATIONS.md', 'docs/EXTERNAL_CALLBACKS.md',
@@ -133,6 +133,44 @@ print('Production configuration unchanged. No callback, payment or paid captcha 
 print('Backup: '+str(backup))
 """
 
+CERT_UPLOADS = [
+    ('ops/deploy/iframe-host-issue-cert', '/usr/local/sbin/iframe-host-issue-cert', '0755'),
+    ('ops/deploy/iframe-host-cert-worker', '/usr/local/sbin/iframe-host-cert-worker', '0755'),
+    ('ops/deploy/iframe-host-cert.path', '/etc/systemd/system/iframe-host-cert.path', '0644'),
+    ('ops/deploy/iframe-host-cert.service', '/etc/systemd/system/iframe-host-cert.service', '0644'),
+]
+CERT_QUEUE_DIR = '/var/lib/iframe-host/cert-requests'
+
+
+def install_cert_queue(client) -> None:
+    """Install the root-owned certificate worker, systemd path unit and queue directory."""
+    staged = []
+    sftp = client.open_sftp()
+    try:
+        for local, remote, _mode in CERT_UPLOADS:
+            temp = '/tmp' + remote.replace('/', '_') + '.new'
+            sftp.put(str(ROOT / local), temp)
+            staged.append(temp)
+    finally:
+        sftp.close()
+    steps = ['set -e']
+    for (local, remote, mode), temp in zip(CERT_UPLOADS, staged):
+        steps.append('install -o root -g root -m ' + mode + ' ' + temp + ' ' + remote)
+    steps.append('rm -f ' + ' '.join(staged))
+    steps.extend([
+        'rm -f /etc/sudoers.d/iframe-host-cert',
+        'install -d -o iframehost -g iframehost -m 0775 ' + CERT_QUEUE_DIR,
+        'install -m 0600 -o root -g root /dev/null /var/log/iframe-host-cert.log 2>/dev/null || true',
+        'systemctl daemon-reload',
+        'systemctl enable --now iframe-host-cert.path',
+        'systemctl is-active --quiet iframe-host-cert.path',
+        'echo CERT_QUEUE_INSTALLED',
+    ])
+    code, output, errors = run(client, '; '.join(steps), timeout=120)
+    if code:
+        raise RuntimeError('Certificate queue install failed: ' + (errors or output)[-800:])
+
+
 def main() -> int:
     manifest={f:hashlib.sha256((ROOT/f).read_bytes()).hexdigest() for f in FILES}
     stage='/opt/iframe-host/.callback-deploy-'+datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -150,6 +188,7 @@ def main() -> int:
         if code:
             print(errors[-1800:],file=sys.stderr)
             return code
+        install_cert_queue(client)
         return 0
     finally:client.close()
 

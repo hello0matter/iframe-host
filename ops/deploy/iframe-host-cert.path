@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch iframe-host certificate request queue
+
+[Path]
+DirectoryNotEmpty=/var/lib/iframe-host/cert-requests
+Unit=iframe-host-cert.service
+
+[Install]
+WantedBy=multi-user.target

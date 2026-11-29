@@ -1,0 +1,46 @@
+#!/bin/bash
+# iframe-host 证书队列处理器（root，由 systemd path 单元触发）。
+# 网页进程只往 /var/lib/iframe-host/cert-requests 写 *.req，不能提权。
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C
+
+DIR=/var/lib/iframe-host/cert-requests
+LOG=/var/log/iframe-host-cert.log
+ISSUER=/usr/local/sbin/iframe-host-issue-cert
+
+mkdir -p "$DIR"
+shopt -s nullglob
+
+for req in "$DIR"/*.req; do
+  id="$(basename "$req" .req)"
+  domain="$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("domain",""))
+except Exception:
+    print("")' "$req" 2>/dev/null)"
+
+  if [[ ! "$id" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+    echo "[$(date '+%F %T')] drop request with bad id" >> "$LOG"
+    continue
+  fi
+
+  if [[ -z "$domain" ]]; then
+    out="invalid request"
+    rc=1
+  else
+    out="$("$ISSUER" "$domain" 2>&1)"
+    rc=$?
+  fi
+
+  python3 - "$DIR/$id.res" "$rc" "$domain" "$out" <<'PYRES'
+import json, sys
+path, rc, domain, message = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+payload = {"ok": rc == "0", "domain": domain, "message": message.strip()[:4000]}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(payload, handle)
+PYRES
+  chmod 0644 "$DIR/$id.res" 2>/dev/null || true
+  rm -f "$req"
+  echo "[$(date '+%F %T')] $id $domain rc=$rc" >> "$LOG"
+done

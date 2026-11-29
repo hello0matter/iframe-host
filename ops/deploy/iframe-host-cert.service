@@ -1,0 +1,6 @@
+[Unit]
+Description=Process iframe-host certificate requests
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iframe-host-cert-worker

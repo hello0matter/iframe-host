@@ -64,6 +64,33 @@ assert.ok(bootstrap > 0);
 vm.runInContext(source.slice(0, bootstrap), context);
 const evaluate = code => vm.runInContext(code, context);
 
+// 后台界面的每一段可见英文都必须能在 i18n 里找到，否则切到中文会残留英文。
+{
+  const literalAllow = new Set([
+    'English', 'data.pay_url', 'return_url', '/__ih/vmq/checkout/&lt;site id&gt;',
+  ]);
+  const enValues = new Set(
+    JSON.parse(evaluate('JSON.stringify(Object.values(I18N.en))')).map(v => String(v).trim()),
+  );
+  let body = html.slice(html.indexOf('<body'));
+  const scriptAt = body.indexOf('<script');
+  if (scriptAt > 0) body = body.slice(0, scriptAt);
+  const hasLetter = s => s.split('').some(ch => (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'));
+  const missing = new Set();
+  let i = 0;
+  while (true) {
+    const lt = body.indexOf('<', i);
+    if (lt < 0) break;
+    const gt = body.indexOf('>', lt);
+    if (gt < 0) break;
+    const nextLt = body.indexOf('<', gt + 1);
+    const text = body.slice(gt + 1, nextLt < 0 ? body.length : nextLt).trim();
+    i = gt + 1;
+    if (text && hasLetter(text) && !enValues.has(text) && !literalAllow.has(text)) missing.add(text);
+  }
+  assert.deepEqual([...missing], [], 'untranslated admin text: ' + [...missing].join(' | '));
+}
+
 async function main() {
   assert.equal(evaluate("Object.keys(I18N.en).sort().join()"), evaluate("Object.keys(I18N.zh).sort().join()"));
   assert.ok(evaluate("localizeError('site id: 1-64 chars [A-Za-z0-9_-]')").includes('站点 ID'));

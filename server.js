@@ -17,6 +17,7 @@ const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monit
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
 const { spawnSync } = require("child_process");
+const certIssue = require('./cert-issue');
 
 const ROOT = __dirname;
 const GEOIP_CITY_DB = process.env.GEOIP_CITY_DB || "";
@@ -2208,6 +2209,20 @@ function main() {
     if (!site) return;
     try { res.json({ ok: true, data: await monitorService.testNotify(site.id) }); }
     catch (error) { res.status(409).json({ ok: false, message: error.message }); }
+  });
+
+  app.post(`${adminBase}/api/sites/:siteId/certificates`, ensureAuth, json, (req, res) => {
+    const site = siteFromRequest(config, req, res);
+    if (!site) return;
+    try {
+      const job = certIssue.enqueue(site, (req.body || {}).domain);
+      res.status(202).json({ ok: true, jobId: job.id, domain: job.domain });
+    } catch (e) { res.status(400).json({ ok: false, message: e.message }); }
+  });
+
+  app.get(`${adminBase}/api/certificates/:jobId`, ensureAuth, (req, res) => {
+    try { res.json(Object.assign({ ok: true }, certIssue.poll(req.params.jobId))); }
+    catch (e) { res.status(400).json({ ok: false, message: e.message }); }
   });
 
   app.put(`${adminBase}/api/sites/:siteId`, ensureAuth, json, (req, res) => {

@@ -103,6 +103,20 @@ certbot --nginx --cert-name hacket.top-0002 --expand \
 nginx -t && systemctl reload nginx
 ```
 
+### 后台一键签发证书
+
+站点编辑弹窗里的“为代理域名签发证书”按钮会调用 `POST /admin/api/sites/<id>/certificates`，把请求写进队列目录 `/var/lib/iframe-host/cert-requests` 并返回一个 `jobId`；前端每 2 秒轮询 `GET /admin/api/certificates/<jobId>` 直到拿到结果。真正的 certbot 由 root 的 systemd path 单元 `iframe-host-cert.path` 触发 `iframe-host-cert-worker` 执行。
+
+- 域名在 Node 和脚本里各校验一次：只允许小写字母、数字、连字符和点，禁止通配符、下划线和路径；
+- 域名必须已经出现在该站点的 `proxy_hosts` 里，否则直接返回 400，不会签发任何东西；
+- `hacket.top` 及其子域：把新域名追加进现有证书 `hacket.top-0002`，先读出证书里已有的 SAN 再 `certbot --expand`，不会把之前签过的域名弄丢；
+- 其它域名：单独签 `ih-<域名>` 证书，并自动生成一个只反代到 `127.0.0.1:3030` 的 Nginx server 块；`nginx -t` 失败会自动删掉新文件并回滚；
+- 队列一次只处理一个请求，结果写在 `<jobId>.res` 里，前端读取后即删除；日志在 `/var/log/iframe-host-cert.log`。
+
+前置条件：DNS 必须已经指向本机，否则 HTTP-01 验证必然失败。Let's Encrypt 对同一组域名每周最多签发 5 张重复证书，反复点会失败，要等一周或换域名。
+
+权限边界：网页进程只往队列目录写文件，服务单元保持 `NoNewPrivileges=true`，不需要给 Node 任何 sudo 权限；root 侧只多了一个 path 单元和一个固定参数的 worker 脚本。
+
 ### 关键规则
 
 1. Node 代理的 `proxy_pass` **不能**写尾斜杠：`proxy_pass http://127.0.0.1:3030;`

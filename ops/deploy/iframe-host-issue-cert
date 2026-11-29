@@ -1,0 +1,93 @@
+#!/bin/bash
+# iframe-host 证书助手。
+# 只允许 iframe-host 服务通过 sudo 调用：sudo -n /usr/local/sbin/iframe-host-issue-cert <domain>
+# 域名在这里再校验一次，certbot 参数固定，不接受任何其他选项。
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C
+
+BASE_DOMAIN="${IFRAME_CERT_BASE:-hacket.top}"
+MAIN_CERT="${IFRAME_CERT_NAME:-hacket.top-0002}"
+LOG_FILE=/var/log/iframe-host-cert.log
+DOMAIN="${1:-}"
+
+log() { echo "[$(date '+%F %T')] $*" >> "$LOG_FILE"; }
+fail() { log "ERROR: $*"; echo "$*" >&2; exit 1; }
+
+[[ -n "$DOMAIN" ]] || fail "usage: iframe-host-issue-cert <domain>"
+[[ ${#DOMAIN} -le 253 ]] || fail "invalid domain"
+[[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || fail "invalid domain"
+case "$DOMAIN" in *"*"*) fail "invalid domain";; esac
+command -v certbot >/dev/null 2>&1 || fail "certbot not installed"
+
+if [[ "$DOMAIN" == "$BASE_DOMAIN" || "$DOMAIN" == *".$BASE_DOMAIN" ]]; then
+  mapfile -t current < <(certbot certificates --cert-name "$MAIN_CERT" 2>/dev/null | sed -n 's/^ *Domains: //p' | tr -s ' ' '\n' | sed '/^$/d')
+  [[ ${#current[@]} -gt 0 ]] || fail "cannot read domains of certificate $MAIN_CERT"
+  args=(--nginx --cert-name "$MAIN_CERT" --expand --non-interactive --agree-tos)
+  for d in "${current[@]}"; do args+=(-d "$d"); done
+  args+=(-d "$DOMAIN")
+  log "expanding $MAIN_CERT with $DOMAIN"
+  certbot "${args[@]}" >> "$LOG_FILE" 2>&1 || fail "certbot failed, see $LOG_FILE"
+  nginx -t >> "$LOG_FILE" 2>&1 || fail "nginx config test failed"
+  systemctl reload nginx || fail "nginx reload failed"
+  echo "certificate ready for $DOMAIN"
+  exit 0
+fi
+
+CERT_NAME="ih-$DOMAIN"
+log "issuing $CERT_NAME for $DOMAIN"
+certbot certonly --nginx --cert-name "$CERT_NAME" -d "$DOMAIN" --non-interactive --agree-tos --keep-until-expiring >> "$LOG_FILE" 2>&1 || fail "certbot failed, see $LOG_FILE"
+
+CONF=/etc/nginx/sites-available/iframe-host-host-$DOMAIN.conf
+LINK=/etc/nginx/sites-enabled/iframe-host-host-$DOMAIN.conf
+created=0
+if [[ ! -f "$CONF" ]]; then
+  created=1
+  cat > "$CONF" <<NGX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $DOMAIN;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://\$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $DOMAIN;
+    ssl_certificate     /etc/letsencrypt/live/$CERT_NAME/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$CERT_NAME/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    client_max_body_size 100m;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+
+    location / {
+        proxy_pass http://127.0.0.1:3030;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 86400;
+    }
+}
+NGX
+  ln -sfn "$CONF" "$LINK"
+fi
+
+if ! nginx -t >> "$LOG_FILE" 2>&1; then
+  if [[ $created -eq 1 ]]; then
+    rm -f "$LINK" "$CONF"
+    nginx -t >> "$LOG_FILE" 2>&1 || true
+  fi
+  fail "nginx config test failed"
+fi
+systemctl reload nginx || fail "nginx reload failed"
+echo "certificate ready for $DOMAIN"
