@@ -1083,22 +1083,24 @@ async function issueSiteCertificate() {
   if (!state.editingSiteId) return status('siteCertStatus', t('site.certSaveFirst'), true);
   const hosts = $('siteHosts').value.split(String.fromCharCode(10)).map(h => h.trim()).filter(h => h && h.indexOf('*') < 0);
   if (!hosts.length) return status('siteCertStatus', t('site.certNoDomain'), true);
-  const domain = hosts[0];
-  if (!window.confirm(t('site.certConfirm', { domain }))) return;
-  status('siteCertStatus', t('site.certRunning', { domain }));
-  try {
-    const start = await api('/api/sites/' + encodeURIComponent(state.editingSiteId) + '/certificates', { method: 'POST', body: JSON.stringify({ domain }) });
-    for (let i = 0; i < 90; i++) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const job = await api('/api/certificates/' + encodeURIComponent(start.jobId));
-      if (job.status === 'done') {
-        if (job.ok) status('siteCertStatus', t('site.certDone', { domain }));
-        else status('siteCertStatus', job.message || t('site.certFailed'), true);
-        return;
+  if (!window.confirm(t('site.certConfirm', { domain: hosts.join(', ') }))) return;
+  for (const domain of hosts) {
+    status('siteCertStatus', t('site.certRunning', { domain }));
+    try {
+      const start = await api('/api/sites/' + encodeURIComponent(state.editingSiteId) + '/certificates', { method: 'POST', body: JSON.stringify({ domain }) });
+      let settled = false;
+      for (let i = 0; i < 90; i++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const job = await api('/api/certificates/' + encodeURIComponent(start.jobId));
+        if (job.status !== 'done') continue;
+        settled = true;
+        if (!job.ok) return status('siteCertStatus', job.message || t('site.certFailed'), true);
+        break;
       }
-    }
-    status('siteCertStatus', t('site.certTimeout'), true);
-  } catch (error) { status('siteCertStatus', error.message, true); }
+      if (!settled) return status('siteCertStatus', t('site.certTimeout'), true);
+    } catch (error) { return status('siteCertStatus', error.message, true); }
+  }
+  status('siteCertStatus', t('site.certDone', { domain: hosts.join(', ') }));
 }
 function validateSiteForm() {
   clearSiteValidation();
