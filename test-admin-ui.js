@@ -200,6 +200,44 @@ async function main() {
   }
   evaluate('loadApiProxyForm({})');
   for (const id of ['siteApiEnabled', 'siteApiPaths', 'siteApiFirstTimeout', 'siteApiIdleTimeout', 'siteApiRules', 'siteApiRewriteHeaders']) assert.ok(html.includes('id="' + id + '"'));
+  evaluate(`loadPaymentForm({
+    enabled: true,
+    adapter: 'xp_pay',
+    capture_enabled: true,
+    capture_url_pattern: '^/api/v1/payment/orders(?:[?#]|$)',
+    capture_match_mode: 'regex',
+    field_map: { order_ref: 'out_trade_no', amount: 'pay_amount' },
+    require_user_approval: false,
+    auto_dispatch: true,
+    default_execution: 'qr_open_device',
+    device_id: 'phone-1',
+    device_token_env: 'IH_DEVICE_AGENT_TOKEN',
+    recharge: {
+      enabled: true,
+      url: 'https://8888ok.cc/api/v1/payment/orders',
+      token_env: 'IH_ORIGIN_8888_TOKEN',
+      refresh_token_env: 'IH_ORIGIN_8888_REFRESH_TOKEN',
+      amount_mode: 'settled',
+      fixed_amount: '',
+      amount_multiplier: 1,
+      min_amount: '1.00',
+      body_template: { amount: '{{amount}}' },
+      headers: { 'X-Test': 'yes' },
+      timeout_ms: 12345,
+      qr_api_body_template: { order_id: '{{xpay_order_id}}' },
+      qr_api_qrcode_path: 'data.qr'
+    }
+  })`);
+  assert.equal(elements.get('sitePaymentRechargeMin').value, '1.00');
+  const paymentForm = JSON.parse(evaluate('JSON.stringify(collectPaymentForm())'));
+  assert.equal(paymentForm.recharge.min_amount, '1.00');
+  assert.equal(paymentForm.recharge.headers['X-Test'], 'yes');
+  assert.equal(paymentForm.recharge.timeout_ms, 12345);
+  assert.equal(paymentForm.recharge.qr_api_qrcode_path, 'data.qr');
+  evaluate("$('sitePaymentRechargeMin').value='0.00x'");
+  assert.throws(() => evaluate('collectPaymentForm()'), /minimum amount/);
+  evaluate("$('sitePaymentRechargeMin').value=''");
+  evaluate('loadPaymentForm({})');
   evaluate('loadCaptchaForm({})');
   assert.equal(evaluate('collectCaptchaForm().mode'), 'native_first');
   assert.equal(evaluate('collectCaptchaForm().waiting_message'), '');
