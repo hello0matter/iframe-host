@@ -244,7 +244,169 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 
 ---
 
-## 三、生产部署清单
+## 三、VMQ 到账后自动给原站充值
+
+这一节解决的是“手机上扫到的二维码必须是原站的，不能是 VMQ 自己的”这个问题。
+
+### 1. 两阶段流程
+
+```text
+顾客打开 VMQ 收银台
+  └─ 付第一笔钱给我们的 VMQ 账户
+       └─ VMQ 发签名到账回调
+            └─ 服务器核对签名、订单号、金额
+                 └─ 用可控金额去原站创建充值订单
+                      └─ 跟随原站 pay_url 到收银台
+                           └─ 调收银台二维码接口拿真实二维码
+                                └─ 生成 origin:<原站订单号> 支付任务
+                                     └─ 下发给手机助手
+                                          └─ 手机扫的是原站二维码
+```
+
+关键点：
+
+- **VMQ 收银台二维码只给顾客付款，永远不下发手机。**
+- 只有 VMQ 签名回调成功、金额匹配后，才创建原站订单。
+- 原站订单用 VMQ 的 `pay_id` 做幂等键，同一笔到账重复回调不会重复下单。
+- 原站订单一旦创建成功就立即写入状态文件；后续二维码解析或派发失败，重试只复用这笔订单，不会重新下单。
+- 历史 VMQ 到账不会在部署后自动补下单，避免突然批量花钱。
+
+### 2. 后台怎么开
+
+进入「站点 → 编辑站点 → 支付自动化 → VMQ 到账后再给原站充值」。
+
+| 字段 | 含义 | 8888ok 示例 |
+|---|---|---|
+| 开启原站充值 | 总开关 | 开 |
+| 原站下单接口 URL | 创建充值订单的 API | `https://8888ok.cc/api/v1/payment/orders` |
+| 原站访问 Token 环境变量 | 只填变量名，真实 Token 放服务器 | `IH_ORIGIN_8888_TOKEN` |
+| 刷新 Token 环境变量 | 可选，401 时自动续期 | `IH_ORIGIN_8888_REFRESH_TOKEN` |
+| 金额来源 | 跟随到账 / 固定金额 | 跟随 VMQ 到账金额 |
+| 固定金额 | 只有固定金额模式才用 | 留空 |
+| 金额倍数 | 到账金额乘以这个数 | `1` |
+| 最低充值金额 | 低于这个数拒绝下单 | `1.00` |
+| 下单请求体模板 | JSON，支持 `{{amount}}`、`{{pay_id}}`、`{{site_id}}` | 见下方 |
+| 订单号字段路径 | 原站返回里的业务订单号 | `out_trade_no` |
+| 订单 ID 字段路径 | 原站内部订单 ID | `order_id` |
+| 支付页 URL 字段路径 | 收银台跳转地址 | `pay_url` |
+| 二维码内容字段路径 | 原站直接返回二维码时用 | `qr_code` |
+| 实付金额字段路径 | 收银台加手续费后的金额 | `pay_amount` |
+| 过期时间字段路径 | 订单过期时间 | `expires_at` |
+| 二维码接口 URL | 原站只给收银台页面时，用它换二维码 | `https://api.zxspro.cn/api/order/qrcode` |
+| 二维码接口订单 ID 正则 | 从收银台 URL 里取订单号 | `/pay/([^/?#]+)` |
+
+8888ok 的下单请求体：
+
+```json
+{
+  "amount": "{{amount}}",
+  "payment_type": "alipay",
+  "order_type": "balance",
+  "is_mobile": false,
+  "payment_source": "hosted_redirect",
+  "return_url": "https://8888ok.cc/payment/result"
+}
+```
+
+二维码接口请求体默认是：
+
+```json
+{ "order_id": "{{xpay_order_id}}" }
+```
+
+这里的 `{{xpay_order_id}}` 是从 `pay_url` 跳转后的 `/pay/<收银台订单号>` 里提取的，不是原站响应里的 `order_id`。
+
+### 3. 金额怎么控
+
+- **跟随 VMQ 到账金额**：VMQ 实际到账多少，就用多少去原站下单。
+- **金额倍数**：例如填 `1` 就是同额，填 `1.1` 就是到账金额 × 1.1。
+- **固定金额**：不管 VMQ 到账多少，永远用这个金额。
+- **最低充值金额**：计算后的金额低于它就直接失败，不会去原站下单。8888ok 最低下单金额是 `1.00`，填 `0.01` 会被原站拒绝。
+
+注意：原站收银台可能自己加手续费。例如下单 `1.00`，实际 `pay_amount` 可能是 `1.01`。手机最终付的是 `pay_amount`，后台任务里显示的也是这个真实金额。
+
+### 4. 安全测试
+
+后台有「测试原站充值」按钮：
+
+1. 测试金额填 `1.00`。
+2. 点按钮。
+3. 服务器会在原站创建一笔**真实但未支付**的订单。
+4. 服务器解析出原站真实二维码并下发给手机。
+5. 手机支付宝会打开原站二维码，而不是 VMQ 二维码。
+
+这一步不会自动扣钱；只有手机真的扫码付款，原站账户才会增加余额。
+
+点「读取最近原站充值任务」可以看：
+
+- 原站订单号 `origin_order_ref`
+- 原站内部订单 ID `origin_order_id`
+- 收银台订单号 `xpay_order_id`
+- 二维码内容、实付金额、任务 ID
+- 失败原因和每次尝试的事件
+
+失败后点重试：如果原站订单已经创建，会复用原订单，只重新解析二维码或重新派发，不会重复下单。
+
+### 5. 服务器 Token 怎么配
+
+后台只保存变量名。真实 Token 写到服务器：
+
+```bash
+install -d -m 700 /etc/iframe-host/secrets
+umask 077
+cat > /etc/iframe-host/secrets/origin-8888.env <<'EOF'
+IH_ORIGIN_8888_TOKEN=你的原站访问Token
+IH_ORIGIN_8888_REFRESH_TOKEN=你的原站刷新Token
+EOF
+chown root:root /etc/iframe-host/secrets/origin-8888.env
+chmod 600 /etc/iframe-host/secrets/origin-8888.env
+```
+
+让 systemd 加载：
+
+```ini
+# /etc/systemd/system/iframe-host.service.d/50-origin-recharge.conf
+[Service]
+EnvironmentFile=-/etc/iframe-host/secrets/origin-8888.env
+```
+
+```bash
+systemctl daemon-reload
+systemctl restart iframe-host
+```
+
+不要把 Token 写进源码、文档、后台页面、日志或 Git 提交。
+
+### 6. 状态文件与接口
+
+- 状态文件：`/etc/iframe-host/origin-recharge-state.json`（可用 `ORIGIN_RECHARGE_STATE_FILE` 改）。
+- 文件权限：`600`；里面会缓存原站 access/refresh token，不能公开。
+- 后台接口：
+  - `GET /<admin>/api/payments/recharge?site_id=<id>`
+  - `GET /<admin>/api/payments/recharge/status?site_id=<id>`
+  - `POST /<admin>/api/payments/recharge/test`
+  - `POST /<admin>/api/payments/recharge/:id/retry`
+
+### 7. 常见问题
+
+**Q：为什么手机扫到的还是 VMQ 二维码？**
+确认站点支付配置里「开启原站充值」已打开，且 VMQ 回调确实带了签名并匹配金额。旧的 `vmq_checkout` 任务状态是 `awaiting_payment`，不会派发；只有到账回调把它改成 `settled` 后才会触发原站下单。
+
+**Q：任务显示完成，但原站没余额？**
+“完成”只代表原站二维码已经创建并交给手机。必须等手机真的付了这笔二维码，原站才会入账。去原站核对余额。
+
+**Q：提示 amount out of range？**
+原站有最低金额。8888ok 最低 `1.00`，把「最低充值金额」设成 `1.00` 或更高。
+
+**Q：401 / Token 过期？**
+配置 `refresh_token_env`，服务器会在 401 时自动刷新并写回状态文件。刷新也失败时，重新从原站登录获取 Token 并更新环境变量文件。
+
+**Q：二维码接口失败，重试会不会重复下单？**
+不会。原站订单创建成功后已经落盘，重试复用原订单，只重新解析二维码或重新派发。
+
+---
+
+## 四、生产部署清单
 
 1. 上传新增文件：
 
@@ -256,6 +418,7 @@ payment-adapters/generic.js
 payment-adapters/xp-pay.js
 payment-adapters/vmq.js
 payment-adapters/index.js
+origin-recharge-service.js
 public/payment-capture.js
 docs/SITE_MONITOR_AND_PAYMENTS.md
 ```
@@ -271,6 +434,8 @@ mkdir -p /opt/iframe-host/payment-adapters /opt/iframe-host/public /opt/iframe-h
 ```text
 IH_PUSHPLUS_TOKEN=...
 IH_DEVICE_AGENT_TOKEN=...
+IH_ORIGIN_8888_TOKEN=...
+IH_ORIGIN_8888_REFRESH_TOKEN=...
 ```
 
 4. 确认状态文件目录可写：
@@ -278,6 +443,7 @@ IH_DEVICE_AGENT_TOKEN=...
 ```text
 /etc/iframe-host/site-monitor-state.json
 /etc/iframe-host/payment-state.json
+/etc/iframe-host/origin-recharge-state.json
 ```
 
 5. 重启并验证：
@@ -296,7 +462,7 @@ curl -s http://127.0.0.1:3030/__ih/payment/capture.js | head
 
 ---
 
-## 四、常见问题
+## 五、常见问题
 
 **Q：监控一直不发消息？**
 先看状态里的 `last.ok` 和 `last.error`；再看 `token_configured` 是否为 `true`。首次只建基线，不推送。

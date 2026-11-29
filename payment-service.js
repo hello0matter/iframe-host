@@ -16,6 +16,105 @@ class PaymentError extends Error {
   }
 }
 
+const ORIGIN_AMOUNT_MODES = new Set(['settled', 'fixed']);
+const DEFAULT_RECHARGE_BODY = Object.freeze({
+  amount: '{{amount}}',
+  payment_type: 'alipay',
+  order_type: 'balance',
+  is_mobile: false,
+  payment_source: 'hosted_redirect',
+  return_url: 'https://8888ok.cc/payment/result',
+});
+
+function configuredUrl(value, label, allowLoopback = true) {
+  let url;
+  try { url = new URL(String(value || '').trim()); }
+  catch { throw new Error('payment: invalid ' + label); }
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(allowLoopback && url.protocol === 'http:' && loopback)) {
+    throw new Error('payment: ' + label + ' must use https');
+  }
+  if (url.username || url.password) throw new Error('payment: ' + label + ' must not contain credentials');
+  return url.href;
+}
+
+function configuredPath(value, label) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return '';
+  if (text.length > 200 || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(text) ||
+    text.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part))) {
+    throw new Error('payment: invalid ' + label);
+  }
+  return text;
+}
+
+function configuredRegex(value, label) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return '';
+  if (text.length > 240) throw new Error('payment: ' + label + ' is too long');
+  try { new RegExp(text); } catch (e) { throw new Error('payment: invalid ' + label + ' - ' + e.message); }
+  return text;
+}
+
+function normalizeOriginRecharge(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const amountMode = ORIGIN_AMOUNT_MODES.has(source.amount_mode) ? source.amount_mode : 'settled';
+  const tokenEnv = typeof source.token_env === 'string' && source.token_env.trim()
+    ? source.token_env.trim() : 'IH_ORIGIN_8888_TOKEN';
+  if (!ENV_NAME.test(tokenEnv)) throw new Error('payment: invalid origin token environment variable');
+  const refreshTokenEnv = typeof source.refresh_token_env === 'string' ? source.refresh_token_env.trim() : '';
+  if (refreshTokenEnv && !ENV_NAME.test(refreshTokenEnv)) throw new Error('payment: invalid origin refresh token environment variable');
+  const fixedText = typeof source.fixed_amount === 'string' ? source.fixed_amount.trim() : String(source.fixed_amount ?? '').trim();
+  if (fixedText && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(fixedText)) throw new Error('payment: invalid origin fixed amount');
+  const fixedAmount = fixedText ? Number(fixedText).toFixed(2) : '';
+  if (amountMode === 'fixed' && !fixedAmount) throw new Error('payment: origin fixed amount is required');
+  const multiplier = Number(source.amount_multiplier ?? 1);
+  if (!Number.isFinite(multiplier) || multiplier < 0.01 || multiplier > 100) throw new Error('payment: invalid origin amount multiplier');
+  const minText = typeof source.min_amount === 'string' ? source.min_amount.trim() : String(source.min_amount ?? '').trim();
+  if (minText && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(minText)) throw new Error('payment: invalid origin minimum amount');
+  const bodyTemplate = source.body_template && typeof source.body_template === 'object' && !Array.isArray(source.body_template)
+    ? source.body_template : JSON.parse(JSON.stringify(DEFAULT_RECHARGE_BODY));
+  if (Buffer.byteLength(JSON.stringify(bodyTemplate)) > 16384) throw new Error('payment: origin body template is too large');
+  const headers = {};
+  if (source.headers && typeof source.headers === 'object' && !Array.isArray(source.headers)) {
+    for (const [name, value] of Object.entries(source.headers).slice(0, 20)) {
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(name) || typeof value !== 'string' || value.length > 500 || /[\r\n]/.test(value)) {
+        throw new Error('payment: invalid origin header');
+      }
+      headers[name] = value;
+    }
+  }
+  const timeout = Number(source.timeout_ms ?? 20000);
+  if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 30000) throw new Error('payment: invalid origin timeout');
+  return {
+    enabled: source.enabled === true,
+    url: configuredUrl(source.url || 'https://8888ok.cc/api/v1/payment/orders', 'origin order URL'),
+    token_env: tokenEnv,
+    refresh_token_env: refreshTokenEnv,
+    refresh_url: configuredUrl(source.refresh_url || 'https://8888ok.cc/api/v1/auth/refresh', 'origin refresh URL'),
+    amount_mode: amountMode,
+    fixed_amount: fixedAmount,
+    amount_multiplier: multiplier,
+    min_amount: minText ? Number(minText).toFixed(2) : '',
+    body_template: bodyTemplate,
+    headers,
+    timeout_ms: timeout,
+    order_ref_path: configuredPath(source.order_ref_path || 'out_trade_no', 'origin order reference path'),
+    order_id_path: configuredPath(source.order_id_path || 'order_id', 'origin order ID path'),
+    pay_url_path: configuredPath(source.pay_url_path || 'pay_url', 'origin pay URL path'),
+    qr_content_path: configuredPath(source.qr_content_path || 'qr_code', 'origin QR content path'),
+    pay_amount_path: configuredPath(source.pay_amount_path || 'pay_amount', 'origin paid amount path'),
+    expires_at_path: configuredPath(source.expires_at_path || 'expires_at', 'origin expiry path'),
+    qr_api_url: configuredUrl(source.qr_api_url || 'https://api.zxspro.cn/api/order/qrcode', 'QR API URL'),
+    qr_api_order_id_regex: configuredRegex(source.qr_api_order_id_regex || '/pay/([^/?#]+)', 'QR API order ID regex'),
+    qr_api_body_template: source.qr_api_body_template && typeof source.qr_api_body_template === 'object' && !Array.isArray(source.qr_api_body_template)
+      ? source.qr_api_body_template : { order_id: '{{xpay_order_id}}' },
+    qr_api_qrcode_path: configuredPath(source.qr_api_qrcode_path || 'data.qrcode', 'QR API QR content path'),
+    qr_api_scheme_path: configuredPath(source.qr_api_scheme_path || 'data.scheme', 'QR API scheme path'),
+    qr_api_qrcode_data_path: configuredPath(source.qr_api_qrcode_data_path || 'data.qrcode_data', 'QR API image path'),
+  };
+}
+
 function normalizePaymentConfig(raw) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const adapter = ['generic', 'xp_pay', 'vmq'].includes(source.adapter) ? source.adapter : 'generic';
@@ -57,6 +156,7 @@ function normalizePaymentConfig(raw) {
     default_execution: execution,
     device_id: deviceId,
     device_token_env: deviceTokenEnv,
+    recharge: normalizeOriginRecharge(source.recharge),
   };
 }
 
@@ -186,10 +286,11 @@ function createPaymentService(options = {}) {
     const normalized = normalizePaymentIntent(input, site);
     const existing = state.intents.find(intent => intent.site_id === siteId && intent.order_ref === normalized.order_ref && !['failed', 'cancelled', 'expired'].includes(intent.status));
     if (existing) return { intent: clone(expire(existing)), duplicate: true };
+    const deferDispatch = options.defer === true || options.source === 'vmq_checkout';
     const intent = {
       id: crypto.randomUUID(),
       site_id: siteId,
-      status: config.require_user_approval ? 'awaiting_user_approval' : 'normalized',
+      status: config.require_user_approval ? 'awaiting_user_approval' : deferDispatch ? 'awaiting_payment' : 'normalized',
       execution: config.default_execution,
       requires_user_approval: config.require_user_approval,
       source: options.source || 'admin',
@@ -203,7 +304,7 @@ function createPaymentService(options = {}) {
     event(intent, 'detected', { source: intent.source });
     event(intent, 'normalized', { adapter: normalized.adapter });
     state.intents.unshift(intent);
-    if (!config.require_user_approval && config.auto_dispatch) {
+    if (!deferDispatch && !config.require_user_approval && config.auto_dispatch) {
       try { dispatchIntent(intent, {}); } catch {}
     }
     prune();
@@ -408,4 +509,4 @@ function createPaymentService(options = {}) {
   };
 }
 
-module.exports = { PaymentError, normalizePaymentConfig, createPaymentService };
+module.exports = { PaymentError, normalizePaymentConfig, normalizeOriginRecharge, createPaymentService };

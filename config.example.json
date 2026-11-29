@@ -101,7 +101,40 @@
         "auto_dispatch": false,
         "default_execution": "qr_display",
         "device_id": "",
-        "device_token_env": "IH_DEVICE_AGENT_TOKEN"
+        "device_token_env": "IH_DEVICE_AGENT_TOKEN",
+        "recharge": {
+          "enabled": false,
+          "url": "https://8888ok.cc/api/v1/payment/orders",
+          "token_env": "IH_ORIGIN_8888_TOKEN",
+          "refresh_token_env": "IH_ORIGIN_8888_REFRESH_TOKEN",
+          "refresh_url": "https://8888ok.cc/api/v1/auth/refresh",
+          "amount_mode": "settled",
+          "fixed_amount": "",
+          "amount_multiplier": 1,
+          "min_amount": "1.00",
+          "body_template": {
+            "amount": "{{amount}}",
+            "payment_type": "alipay",
+            "order_type": "balance",
+            "is_mobile": false,
+            "payment_source": "hosted_redirect",
+            "return_url": "https://8888ok.cc/payment/result"
+          },
+          "headers": {},
+          "timeout_ms": 20000,
+          "order_ref_path": "out_trade_no",
+          "order_id_path": "order_id",
+          "pay_url_path": "pay_url",
+          "qr_content_path": "qr_code",
+          "pay_amount_path": "pay_amount",
+          "expires_at_path": "expires_at",
+          "qr_api_url": "https://api.zxspro.cn/api/order/qrcode",
+          "qr_api_order_id_regex": "/pay/([^/?#]+)",
+          "qr_api_body_template": { "order_id": "{{xpay_order_id}}" },
+          "qr_api_qrcode_path": "data.qrcode",
+          "qr_api_scheme_path": "data.scheme",
+          "qr_api_qrcode_data_path": "data.qrcode_data"
+        }
       },
       "intercept": {
         "enabled": false,

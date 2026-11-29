@@ -21,6 +21,8 @@ payment-state.json
 payment-state.json.*
 site-monitor-state.json
 site-monitor-state.json.*
+origin-recharge-state.json
+origin-recharge-state.json.*
 
 android/**/build/
 android/**/.gradle/

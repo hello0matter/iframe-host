@@ -57,16 +57,18 @@ async function createVmqCheckout(body, service, options = {}) {
 
   if (options.paymentService) {
     try {
+      // The VMQ checkout QR belongs to our own collection account. Never send it
+      // to the phone agent: it is the customer's first payment, not the origin
+      // site's recharge QR. Keep a pending intent only so the signed settlement
+      // callback can verify the amount.
       options.paymentService.createIntent(site_id, {
         adapter: 'vmq',
         order_ref: pay_id,
         amount: Number(order.reallyPrice).toFixed(2),
-        qr_content: order.payUrl,
-        pay_url: order.payUrl,
         channel: type === '2' ? 'wxpay' : 'alipay',
         currency: 'CNY',
-        metadata: { pay_id: pay_id, order_id: order.orderId },
-      }, { source: 'vmq_checkout' });
+        metadata: { pay_id: pay_id, order_id: order.orderId, checkout_only: true },
+      }, { source: 'vmq_checkout', defer: true });
     } catch {}
   }
   const checkout = new URL('/vmq/pay', publicOrigin);
@@ -79,7 +81,7 @@ async function createVmqCheckout(body, service, options = {}) {
   };
 }
 
-function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, paymentService }) {
+function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, paymentService, originRecharge }) {
   app.get('/__ih/callback/admin.js', (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.sendFile(path.join(__dirname,'public','callback-admin.js'));
@@ -105,20 +107,33 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, pa
     try {
       const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?') + 1) : '';
       const result = service.receiveVmq(req.params.siteId,query);
+      let rechargeJob = null;
       if (paymentService) {
         try {
           const params = new URLSearchParams(query);
-          paymentService.recordVmqPayment(req.params.siteId, {
+          const recorded = paymentService.recordVmqPayment(req.params.siteId, {
             payId: params.get('payId'),
             reallyPrice: params.get('reallyPrice'),
             price: params.get('price'),
             type: params.get('type'),
             eventId: params.get('eventId'),
           }, { source: 'vmq_callback', job_id: result.job_id });
+          if (originRecharge && recorded && !recorded.duplicate && !recorded.mismatch &&
+              recorded.intent.status === 'settled') {
+            const queued = originRecharge.enqueue({
+              site_id: req.params.siteId,
+              pay_id: recorded.intent.order_ref,
+              amount: recorded.intent.amount,
+              channel: recorded.intent.channel,
+              vmq_intent_id: recorded.intent.id,
+            });
+            rechargeJob = queued && queued.job ? queued.job : null;
+          }
         } catch {}
       }
       res.setHeader('X-IH-Job-Id',result.job_id);
       res.status(200).type('text/plain').send(result.ack_body);
+      if (rechargeJob) setImmediate(() => { originRecharge.process(rechargeJob.id).catch(() => {}); });
     } catch(e) { next(e); }
   });
   app.post('/__ih/callback/:siteId', (req,res,next) => {

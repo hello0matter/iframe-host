@@ -86,6 +86,17 @@ python ops\deploy\deploy-yudao-admin.py
 
 默认根站点的上游当前配置为 `https://www.libaisec.com`。如果根路径返回 `504`，先检查服务器到该上游的出站连通性；这与 `/yudao-api/` Java 路由无关。
 
+## 支付：VMQ 到账后再给原站充值
+
+站点支付配置里可以打开「VMQ 到账后再给原站充值」：
+
+1. 顾客先付 VMQ 收银台二维码；这个二维码不会下发给手机。
+2. VMQ 签名到账、金额匹配后，服务器才用可控金额去原站创建充值订单。
+3. 服务器跟随原站 `pay_url` 到收银台，调用二维码接口拿到原站真实二维码。
+4. 二维码作为 `origin:<原站订单号>` 支付任务下发给手机助手。
+
+金额支持跟随到账、倍数、固定金额和最低金额；原站 Token 只放服务器环境变量。详细字段、8888ok 示例、测试和排查见 [docs/SITE_MONITOR_AND_PAYMENTS.md](docs/SITE_MONITOR_AND_PAYMENTS.md)。
+
 ## 安全
 
 - **不要**提交 `ops/.env`、`config.json`、`config.production.json` 或任何真实密码

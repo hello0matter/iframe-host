@@ -44,7 +44,7 @@ function injectPaymentCapture(html, site) {
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, tag + '</body>') : html + tag;
 }
 
-function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites }) {
+function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, originRecharge }) {
   const rate = new Map();
   function allowed(key, limit) {
     const timestamp = Date.now();
@@ -182,6 +182,49 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites }) {
         device_id: String(req.body?.device_id || '').trim() || undefined,
       });
       res.json({ ok: true, data: dispatched });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
+    }
+  });
+  router.get('/recharge', (req, res) => {
+    if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    res.json({ ok: true, data: originRecharge.list(String(req.query.site_id || '').trim(), req.query.limit) });
+  });
+  router.get('/recharge/status', (req, res) => {
+    if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    try {
+      const siteId = String(req.query.site_id || '').trim();
+      if (!getSites().some(site => site.id === siteId)) return res.status(404).json({ ok: false, message: 'PAYMENT_SITE_NOT_FOUND' });
+      res.json({ ok: true, data: originRecharge.status(siteId) });
+    } catch (error) {
+      console.error('origin recharge status failed:', error && error.stack ? error.stack : error);
+      res.status(500).json({ ok: false, message: error.code || error.message || 'ORIGIN_RECHARGE_STATUS_FAILED' });
+    }
+  });
+  router.post('/recharge/test', async (req, res) => {
+    if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    try {
+      const siteId = String(req.body?.site_id || '').trim();
+      const amount = String(req.body?.amount ?? '1.00').trim();
+      const queued = originRecharge.enqueue({
+        site_id: siteId,
+        pay_id: 'TEST-ORIGIN-' + Date.now(),
+        amount,
+        channel: 'alipay',
+      });
+      if (!queued) return res.status(409).json({ ok: false, message: 'ORIGIN_RECHARGE_DISABLED' });
+      const job = await originRecharge.process(queued.job.id);
+      res.json({ ok: true, data: job });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
+    }
+  });
+  router.post('/recharge/:id/retry', async (req, res) => {
+    if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    try {
+      const job = originRecharge.retry(req.params.id);
+      const processed = await originRecharge.process(job.id);
+      res.json({ ok: true, data: processed });
     } catch (error) {
       res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
     }

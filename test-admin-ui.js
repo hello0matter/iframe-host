@@ -147,7 +147,7 @@ async function main() {
   assert.equal(evaluate('HELP.zh.length'), evaluate('HELP.en.length'));
   for (const lang of ['zh', 'en']) {
     const sections = JSON.parse(evaluate(`JSON.stringify(HELP.${lang})`));
-    const vmqGuide = JSON.stringify(sections.find(section => section.h.includes('VMQ')));
+    const vmqGuide = JSON.stringify(sections.find(section => section.h.includes('VMQ') && section.h.includes('JS')));
     assert.ok(vmqGuide.includes('/__ih/callback/vmq/SITE_ID') || vmqGuide.includes('/__ih/callback/vmq/站点ID'));
     assert.ok(vmqGuide.includes('IH_CALLBACK_VMQ_KEY'));
     const guide = sections.filter(section => /^(Verification|验证码)/.test(section.h));

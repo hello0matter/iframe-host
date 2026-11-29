@@ -16,6 +16,7 @@ const { mountCallbackRoutes } = require('./callback-routes');
 const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monitor');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
+const { createOriginRechargeService } = require('./origin-recharge-service');
 const { spawnSync } = require("child_process");
 const certIssue = require('./cert-issue');
 
@@ -2022,11 +2023,17 @@ function main() {
     getSites: () => config.sites,
   });
   const callbackService = createCallbackService({ stateFile: process.env.CALLBACK_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'callback-state.json'), getSite: id => config.sites.find(s => s.id === id) });
-  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites, paymentService });
-  mountPaymentRoutes(app, { service: paymentService, adminBase, ensureAuth, getSites: () => config.sites });
+  const originRecharge = createOriginRechargeService({
+    stateFile: process.env.ORIGIN_RECHARGE_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'origin-recharge-state.json'),
+    getSites: () => config.sites,
+    paymentService,
+    logger: message => console.error(message),
+  });
+  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites, paymentService, originRecharge });
+  mountPaymentRoutes(app, { service: paymentService, adminBase, ensureAuth, getSites: () => config.sites, originRecharge });
   try {
     for (const row of callbackService.paymentEvents()) {
-      try { paymentService.recordVmqPayment(row.site_id, row.event, { source: 'vmq_callback', job_id: row.job_id }); } catch {}
+      try { paymentService.recordVmqPayment(row.site_id, row.event, { source: 'vmq_callback', job_id: row.job_id, backfill: true }); } catch {}
     }
   } catch {}
   const monitorService = createSiteMonitorService({
@@ -2370,9 +2377,11 @@ function main() {
     console.log(`Listening ${config.bindHost}:${config.port}  sites: ${config.sites.map(site => `${site.name} (${(site.proxyHosts || []).join(",") || site.proxyPrefix || "/"})`).join(", ")}  admin: ${adminBase}`);
   });
   monitorService.start();
+  originRecharge.start();
+  originRecharge.processPending(2).catch(error => console.error('origin recharge startup: ' + error.message));
 
-  process.on("SIGTERM", () => { monitorService.stop(); server.close(() => process.exit(0)); });
-  process.on("SIGINT", () => { monitorService.stop(); server.close(() => process.exit(0)); });
+  process.on("SIGTERM", () => { originRecharge.stop(); monitorService.stop(); server.close(() => process.exit(0)); });
+  process.on("SIGINT", () => { originRecharge.stop(); monitorService.stop(); server.close(() => process.exit(0)); });
 }
 
 try { main(); } catch (e) { console.error(e.message); process.exit(1); }

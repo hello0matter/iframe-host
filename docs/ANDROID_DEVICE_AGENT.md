@@ -27,15 +27,32 @@ memeyu259-gif/AndroidAutoHelper 的能力是：
 
 ## 2. 工作流程
 
-    原站/VMQ 下单
-      -> iframe-host 捕获或收到回调，生成 payment intent
-      -> 后台选择执行方式 qr_open_device，生成 task
+### 2.1 正常链路：VMQ 到账后再扫原站二维码
+
+    顾客在 VMQ 收银台付款（VMQ 自己的二维码，只给顾客）
+      -> VMQ 发签名到账回调
+      -> iframe-host 核对签名/订单号/金额
+      -> 用可控金额去原站创建充值订单
+      -> 跟随 pay_url 到原站收银台
+      -> 调二维码接口拿原站真实二维码
+      -> 生成 origin:<原站订单号> 的 payment intent
+      -> 按站点 auto_dispatch 生成 qr_open_device task
       -> 手机助手每 5 秒请求 /__ih/payment/device/next
-      -> 拿到 qr_content / qr_image_url / pay_url
+      -> 拿到原站 qr_content / qr_image_url / pay_url
       -> 打开支付宝付款页
       -> 回传 status=opened
-      -> 用户确认付款（或无障碍自动点击确认）
-      -> VMQ 到账通知继续走原有链路，生成/结算支付任务
+      -> 用户确认付款
+      -> 原站账户余额增加
+
+**VMQ 收银台自己的二维码永远不会下发给手机。** 手机收到的二维码必须是原站订单解析出来的。
+
+### 2.2 其他链路：浏览器捕获原站下单
+
+    原站页面创建充值订单
+      -> capture.js 读取下单 JSON
+      -> iframe-host 生成 payment intent
+      -> 后台选择 qr_open_device 或自动派发
+      -> 手机助手领取任务并打开二维码
 
 ## 3. 安装
 
@@ -88,6 +105,8 @@ APK 构建产物：
 
 ## 5. 测试
 
+### 5.1 测试手机能不能收任务
+
 后台支付自动化区域有 **Test dispatch**：
 
 1. 在 **Test QR content or pay URL** 里填一个支付宝二维码链接，例如 https://qr.alipay.com/...。
@@ -95,7 +114,18 @@ APK 构建产物：
 3. 手机会收到一个 0.01 的测试任务并打开支付宝。
 4. 后台的 **Load recent intents** 可以看到任务状态。
 
-测试任务不会真的扣款。要验证真实订单，走原站下单或 VMQ 收银台。
+### 5.2 测试原站充值二维码
+
+展开 **VMQ 到账后再给原站充值**，测试金额填 `1.00`，点 **Test original-site recharge**：
+
+1. 服务器在原站创建一笔真实但未支付的订单。
+2. 服务器解析出原站收银台二维码。
+3. 手机收到任务并打开原站二维码。
+4. 点 **Load recent recharge jobs** 看原站订单号、收银台订单号、二维码和失败原因。
+
+这一步不会自动扣钱；只有手机真的扫码付款，原站余额才会增加。
+
+失败后重试会复用已经创建的原站订单，不会重复下单。
 
 ## 6. 任务字段
 
@@ -103,8 +133,8 @@ APK 构建产物：
 
 | 字段 | 含义 |
 |---|---|
-| qr_content | 二维码里的原始内容，通常是 https://qr.alipay.com/... |
-| qr_image_url | 二维码图片地址；没有 qr_content 时应用会下载并解码 |
+| qr_content | 二维码里的原始内容，通常是原站二维码 https://qr.alipay.com/... |
+| qr_image_url | 二维码图片地址；没有 qr_content 时应用会下载并解码。也支持 `data:image/png;base64,...` |
 | pay_url | 支付页链接；没有二维码时直接打开 |
 | amount | 订单金额，仅用于展示和日志 |
 | order_ref | 原站订单号 |
@@ -128,5 +158,6 @@ APK 构建产物：
 
 - 令牌只放在服务器环境变量和手机本地，不写进仓库。
 - 配对串用完可以关闭；换设备时重新生成。
-- 不要把 payment-state.json、callback-state.json 提交到仓库。
+- 不要把 payment-state.json、callback-state.json、origin-recharge-state.json 提交到仓库。
+- 原站访问 Token 只放服务器环境变量；`origin-recharge-state.json` 会缓存刷新后的 Token，权限必须是 600。
 - 生产环境使用 HTTPS；测试地址才允许 HTTP。

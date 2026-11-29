@@ -39,7 +39,8 @@ function normalizePaymentIntent(input, site) {
   const qrContent = String(value.qr_content || '').trim();
   if (qrContent.length > 4096 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(qrContent)) throw new Error('payment: invalid QR content');
   const qrImageUrl = String(value.qr_image_url || '').trim();
-  if (qrImageUrl && !/^https?:\/\//i.test(qrImageUrl)) throw new Error('payment: QR image must be HTTP(S)');
+  const inlineImage = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(qrImageUrl) && qrImageUrl.length <= 300000;
+  if (qrImageUrl && !/^https?:\/\//i.test(qrImageUrl) && !inlineImage) throw new Error('payment: QR image must be HTTP(S) or an inline PNG/JPEG/WebP image');
   const payUrl = String(value.pay_url || '').trim();
   if (payUrl && !/^https?:\/\//i.test(payUrl)) throw new Error('payment: pay URL must be HTTP(S)');
   if (kind === 'qr' && !qrContent && !qrImageUrl && !payUrl) throw new Error('payment: QR intent requires content or a pay URL');
