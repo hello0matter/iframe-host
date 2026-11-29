@@ -3,6 +3,7 @@
 const assert = require("assert");
 const { execFileSync, spawn } = require("child_process");
 const fs = require("fs");
+const http = require("http");
 const https = require("https");
 const os = require("os");
 const path = require("path");
@@ -80,6 +81,34 @@ async function requestBuffer(url, options = {}) {
   return { response, body: Buffer.from(await response.arrayBuffer()) };
 }
 
+function requestWithHost(pathname, host, options = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port: proxyPort,
+      path: pathname,
+      method: options.method || "GET",
+      headers: { ...(options.headers || {}), host },
+    }, res => {
+      const chunks = [];
+      res.on("data", chunk => chunks.push(chunk));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        resolve({
+          response: { status: res.statusCode, headers: { get: name => res.headers[String(name).toLowerCase()] ?? null } },
+          text,
+          json,
+        });
+      });
+    });
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
 async function waitForServer(url, getOutput = () => "") {
   let lastError;
   for (let i = 0; i < 40; i++) {
@@ -116,6 +145,10 @@ async function main() {
   for (const file of ['callback-admin.js','callback-browser.html','callback-page.js']) fs.copyFileSync(path.join(ROOT,'public',file),path.join(adminPath,file));
   fs.copyFileSync(path.join(ROOT, 'captcha-service.js'), path.join(tmp, 'captcha-service.js'));
   fs.copyFileSync(path.join(ROOT, 'public', 'captcha-client.js'), path.join(adminPath, 'captcha-client.js'));
+  for (const file of ['site-monitor.js', 'payment-service.js', 'payment-routes.js']) fs.copyFileSync(path.join(ROOT, file), path.join(tmp, file));
+  fs.mkdirSync(path.join(tmp, 'payment-adapters'), { recursive: true });
+  for (const file of ['index.js', 'generic.js', 'xp-pay.js', 'vmq.js']) fs.copyFileSync(path.join(ROOT, 'payment-adapters', file), path.join(tmp, 'payment-adapters', file));
+  fs.copyFileSync(path.join(ROOT, 'public', 'payment-capture.js'), path.join(adminPath, 'payment-capture.js'));
   fs.copyFileSync(ADMIN_SOURCE, path.join(adminPath, "admin.html"));
   fs.cpSync(dependencies, path.join(tmp, "node_modules"), { recursive: true });
   fs.writeFileSync(configPath, JSON.stringify({
@@ -314,6 +347,57 @@ async function main() {
     replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: true, audit_probe: { enabled: false },
   }) });
   assert.strictEqual(added.site.id, "two");
+
+  const domainSite = await api("/api/sites", token, { method: "POST", body: JSON.stringify({
+    id: "domain", name: "Domain site", enabled: true, target_url: `https://127.0.0.1:${upstreamTwoPort}/`,
+    proxy_prefix: "", proxy_hosts: ["666.test", "*.wild.test"],
+    replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: true, audit_probe: { enabled: false },
+  }) });
+  assert.deepStrictEqual(domainSite.site.proxy_hosts, ["666.test", "*.wild.test"]);
+
+  const domainOne = await api("/api/sites", token, { method: "POST", body: JSON.stringify({
+    id: "domainone", name: "Domain one", enabled: true, target_url: `https://127.0.0.1:${upstreamOnePort}/`,
+    proxy_prefix: "/legacy", proxy_hosts: ["one.test", "a.wild.test"],
+    replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: true, audit_probe: { enabled: false },
+  }) });
+  assert.deepStrictEqual(domainOne.site.proxy_hosts, ["one.test", "a.wild.test"]);
+
+  const rootSite = await api("/api/sites", token, { method: "POST", body: JSON.stringify({
+    id: "root", name: "Root site", enabled: true, target_url: "https://127.0.0.1:" + upstreamOnePort + "/",
+    proxy_prefix: "", proxy_hosts: [],
+    replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: true, audit_probe: { enabled: false },
+  }) });
+  assert.strictEqual(rootSite.site.proxy_prefix, "");
+  assert.deepStrictEqual(rootSite.site.proxy_hosts, []);
+
+  const hostRoot = await requestWithHost("/", "666.test");
+  assert.strictEqual(hostRoot.response.status, 200);
+  assert.strictEqual(hostRoot.text, "two:/", "domain routing must forward / unchanged");
+  const hostPort = await requestWithHost("/hello?x=1", "666.test:443");
+  assert.strictEqual(hostPort.text, "two:/hello?x=1", "Host port must be ignored");
+  const wildcard = await requestWithHost("/login", "b.wild.test");
+  assert.strictEqual(wildcard.text, "two:/login", "wildcard domain routing failed");
+  const exactWins = await requestWithHost("/hello", "a.wild.test");
+  assert.strictEqual(exactWins.text, "one:/hello", "exact host must win over wildcard");
+  const rootFallback = await requestWithHost("/", "unknown.test");
+  assert.strictEqual(rootFallback.text, "one:/", "unmatched Host must fall back to the root-prefix site");
+
+  const hostHtml = await requestWithHost("/page.html", "one.test");
+  assert.strictEqual(hostHtml.response.status, 200);
+  assert.ok(hostHtml.text.includes('href="/assets/site.css"'), "domain HTML must keep root-relative assets");
+  assert.ok(!hostHtml.text.includes('/legacy/assets/site.css'), "domain HTML must not inject the legacy prefix");
+  const hostRedirect = await requestWithHost("/redirect", "one.test");
+  assert.strictEqual(hostRedirect.response.headers.get("location"), "/next");
+  const legacyHtml = await request(`http://127.0.0.1:${proxyPort}/legacy/page.html`);
+  assert.ok(legacyHtml.text.includes('/legacy/assets/site.css'), "legacy prefix route must keep working");
+  await api("/api/sites/root", token, { method: "DELETE" });
+
+  const duplicateHost = await request(apiUrl("/api/sites"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({
+    id: "dup-host", name: "Duplicate host", target_url: `https://127.0.0.1:${upstreamTwoPort}/`, proxy_prefix: "/dup-host", proxy_hosts: ["666.test"],
+  }) });
+  assert.strictEqual(duplicateHost.response.status, 400);
+  assert.ok(duplicateHost.json.message.includes("proxy_hosts"), duplicateHost.text);
+
   const adminHtml = fs.readFileSync(ADMIN_SOURCE, "utf8");
   assert.ok(!adminHtml.includes("proxy-location-notice"), "admin UI must not include the tracking popup");
   assert.ok(!adminHtml.includes("navigator.geolocation"), "admin UI must not request browser location");

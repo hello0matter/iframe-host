@@ -33,6 +33,35 @@ function parseProxyPrefix(v) {
   return s;
 }
 
+function normalizeProxyHost(value) {
+  let host = String(value || "").trim().toLowerCase();
+  if (!host) return "";
+  if (host.includes("://") || /[/\\?#@\s]/.test(host)) throw new Error("proxy_hosts: invalid hostname");
+  const colon = host.lastIndexOf(":");
+  if (colon !== -1) {
+    if (!/^\d{1,5}$/.test(host.slice(colon + 1))) throw new Error("proxy_hosts: invalid port");
+    host = host.slice(0, colon);
+  }
+  host = host.replace(/\.+$/, "");
+  const wildcard = host.startsWith("*.");
+  const base = wildcard ? host.slice(2) : host;
+  if (!base || base.length > 253) throw new Error("proxy_hosts: invalid hostname");
+  for (const label of base.split(".")) {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw new Error("proxy_hosts: invalid hostname");
+  }
+  return wildcard ? "*." + base : base;
+}
+
+function parseProxyHosts(value) {
+  const list = Array.isArray(value) ? value : (typeof value === "string" ? value.split(/[\s,]+/) : []);
+  const hosts = [];
+  for (const item of list) {
+    const host = normalizeProxyHost(item);
+    if (host && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
 function parseTargetUrl(value, label) {
   let target;
   try { target = new URL(String(value || "")); }
@@ -50,6 +79,7 @@ function parseSite(site, index) {
   return {
     id,
     prefix: parseProxyPrefix(site.proxy_prefix),
+    hosts: parseProxyHosts(site.proxy_hosts),
     targetUrl: parseTargetUrl(site.target_url, `sites[${index}].target_url`),
     enabled: site.enabled !== false,
     captcha: normalizeCaptcha(site.captcha),
@@ -75,11 +105,17 @@ function loadConfig(filePath) {
       }];
   const ids = new Set();
   const prefixes = new Set();
+  const hosts = new Set();
   for (const site of sites) {
     if (ids.has(site.id)) throw new Error(`duplicate site id: ${site.id}`);
-    if (prefixes.has(site.prefix)) throw new Error(`duplicate proxy_prefix: ${site.prefix || "/"}`);
+    const claimsRootPrefix = site.prefix !== "" || site.hosts.length === 0;
+    if (claimsRootPrefix && prefixes.has(site.prefix)) throw new Error(`duplicate proxy_prefix: ${site.prefix || "/"}`);
     ids.add(site.id);
-    prefixes.add(site.prefix);
+    if (claimsRootPrefix) prefixes.add(site.prefix);
+    for (const host of site.hosts) {
+      if (hosts.has(host)) throw new Error(`duplicate proxy_hosts: ${host}`);
+      hosts.add(host);
+    }
   }
   if (!sites.some(site => site.enabled)) throw new Error("at least one site must be enabled");
 

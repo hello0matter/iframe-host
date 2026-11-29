@@ -417,6 +417,50 @@ function parseProxyPrefix(v) {
   return s;
 }
 
+function normalizeProxyHost(value) {
+  let host = String(value || "").trim().toLowerCase();
+  if (!host) return "";
+  if (host.includes("://") || /[/\\?#@\s]/.test(host)) {
+    throw new Error("proxy_hosts: use bare hostnames such as 666.example.com, not URLs or paths");
+  }
+  if (host.startsWith("[")) throw new Error("proxy_hosts: IPv6 literals are not supported");
+  const colon = host.lastIndexOf(":");
+  if (colon !== -1) {
+    const port = host.slice(colon + 1);
+    if (!/^\d{1,5}$/.test(port)) throw new Error("proxy_hosts: invalid port");
+    host = host.slice(0, colon);
+  }
+  host = host.replace(/\.+$/, "");
+  const wildcard = host.startsWith("*.");
+  const base = wildcard ? host.slice(2) : host;
+  if (!base || base.length > 253) throw new Error("proxy_hosts: hostname length must be 1-253 characters");
+  for (const label of base.split(".")) {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) {
+      throw new Error("proxy_hosts: invalid hostname");
+    }
+  }
+  return wildcard ? "*." + base : base;
+}
+
+function parseProxyHosts(value) {
+  if (value == null || value === "") return [];
+  const list = Array.isArray(value) ? value : (typeof value === "string" ? value.split(/[\s,]+/) : null);
+  if (!list) throw new Error("proxy_hosts: must be an array of hostnames");
+  const hosts = [];
+  for (const item of list) {
+    if (typeof item !== "string") throw new Error("proxy_hosts: hostnames must be strings");
+    const host = normalizeProxyHost(item);
+    if (host && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
+function requestHostname(req) {
+  const raw = String(req?.headers?.host || "").trim();
+  if (!raw) return "";
+  try { return normalizeProxyHost(raw); } catch { return ""; }
+}
+
 function parseReplaceRules(value) {
   if (!value || !Array.isArray(value)) return [];
   return value.map((r, i) => {
@@ -873,6 +917,7 @@ function normalizeSite(raw, index = 0) {
     targetBase: tu.toString().replace(/\/$/, ""),
     targetOrigin: tu.origin,
     proxyPrefix: prefix,
+    proxyHosts: parseProxyHosts(source.proxy_hosts),
     replaceRules: parseReplaceRules(source.replace_rules),
     oauthBypassPaths,
     rewriteRequestHeaders: source.rewrite_request_headers !== false,
@@ -908,15 +953,24 @@ function normalizeConfig(raw) {
     audit_probe: source.audit_probe,
   }];
   const sites = rawSites.map(normalizeSite);
-  const ids = new Set(), prefixes = new Set();
+  const ids = new Set(), prefixes = new Set(), hosts = new Set();
   for (const site of sites) {
     if (ids.has(site.id)) throw new Error("site ids must be unique");
     ids.add(site.id);
     if (site.proxyPrefix === `/${adminPath}` || site.proxyPrefix.startsWith(`/${adminPath}/`)) {
       throw new Error("site proxy_prefix conflicts with admin path");
     }
-    if (prefixes.has(site.proxyPrefix)) throw new Error("site proxy_prefix values must be unique");
-    prefixes.add(site.proxyPrefix);
+    // An empty prefix plus one or more hostnames means "domain only". Such a
+    // site must not claim the root path, or every root request would be ambiguous.
+    const claimsRootPrefix = site.proxyPrefix !== "" || site.proxyHosts.length === 0;
+    if (claimsRootPrefix) {
+      if (prefixes.has(site.proxyPrefix)) throw new Error("site proxy_prefix values must be unique");
+      prefixes.add(site.proxyPrefix);
+    }
+    for (const host of site.proxyHosts) {
+      if (hosts.has(host)) throw new Error("site proxy_hosts values must be unique");
+      hosts.add(host);
+    }
   }
   if (!sites.some(site => site.enabled)) throw new Error("at least one site must be enabled");
   return {
@@ -939,6 +993,7 @@ function serializeSite(site) {
     debug_enabled: site.debugEnabled === true,
     value_rules_enabled: site.valueRulesEnabled !== false,
     target_url: site.targetBase, proxy_prefix: site.proxyPrefix,
+    proxy_hosts: site.proxyHosts || [],
     replace_rules: site.replaceRules, oauth_bypass_paths: site.oauthBypassPaths || [],
     rewrite_request_headers: site.rewriteRequestHeaders !== false,
     audit_probe: { enabled: site.auditProbe?.enabled === true },
@@ -996,8 +1051,46 @@ function toPublicConfig(c) {
 const PUBLIC_TRACK_PATH = "/__ih/track";
 
 function findSiteByPrefix(config, pathname) {
-  return config.sites.filter(site => site.enabled && (site.proxyPrefix === "" || pathname === site.proxyPrefix || pathname.startsWith(site.proxyPrefix + "/")))
+  return config.sites.filter(site => site.enabled &&
+    (site.proxyPrefix !== "" || (site.proxyHosts || []).length === 0) &&
+    (site.proxyPrefix === "" || pathname === site.proxyPrefix || pathname.startsWith(site.proxyPrefix + "/")))
     .sort((a, b) => b.proxyPrefix.length - a.proxyPrefix.length)[0] || null;
+}
+
+function hostPatternMatches(pattern, host) {
+  if (!pattern || !host) return false;
+  if (!pattern.startsWith("*.")) return pattern === host;
+  const suffix = pattern.slice(1);
+  return host.endsWith(suffix) && host.length > suffix.length;
+}
+
+function findSiteByHost(config, host) {
+  if (!host) return null;
+  let exact = null, wildcard = null, wildcardLength = -1;
+  for (const site of config.sites) {
+    if (!site.enabled) continue;
+    for (const pattern of site.proxyHosts || []) {
+      if (!pattern.startsWith("*.")) {
+        if (pattern === host && !exact) exact = site;
+        continue;
+      }
+      if (hostPatternMatches(pattern, host) && pattern.length > wildcardLength) {
+        wildcard = site;
+        wildcardLength = pattern.length;
+      }
+    }
+  }
+  return exact || wildcard;
+}
+
+function findSiteForRequest(config, req, pathname) {
+  const hostSite = findSiteByHost(config, requestHostname(req));
+  if (hostSite) {
+    // Domain routing keeps the upstream path exactly as received. The proxy
+    // rewrite layer must use an empty prefix so "/login" stays "/login".
+    return { site: hostSite.proxyPrefix ? { ...hostSite, proxyPrefix: "" } : hostSite, hostMatched: true };
+  }
+  return { site: findSiteByPrefix(config, pathname), hostMatched: false };
 }
 
 function getSite(config, siteId) {
@@ -1924,7 +2017,7 @@ function main() {
   const captchaService = createCaptchaService({ stateFile: process.env.CAPTCHA_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'captcha-budget.json') });
 
   const callbackService = createCallbackService({ stateFile: process.env.CALLBACK_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'callback-state.json'), getSite: id => config.sites.find(s => s.id === id) });
-  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites });
+  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites, getSiteForHost: req => findSiteByHost(config, requestHostname(req)) });
   const paymentService = createPaymentService({
     stateFile: process.env.PAYMENT_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'payment-state.json'),
     getSites: () => config.sites,
@@ -2202,7 +2295,11 @@ function main() {
     const rawPath = String(req.query.p || "/");
     const pathname = new URL(req.url, "http://proxy.local").pathname;
     const prefix = pathname.slice(0, -"/--ext-cdn/".length);
-    const site = config.sites.find(candidate => candidate.enabled && candidate.proxyPrefix === prefix);
+    const hostSite = findSiteByHost(config, requestHostname(req));
+    const site = hostSite
+      ? (hostSite.proxyPrefix ? { ...hostSite, proxyPrefix: "" } : hostSite)
+      : config.sites.find(candidate => candidate.enabled && candidate.proxyPrefix === prefix &&
+          (candidate.proxyPrefix !== "" || (candidate.proxyHosts || []).length === 0));
     if (!site || !host || !/^[a-z0-9.-]+$/i.test(host)) return res.status(400).end();
     let up;
     try { up = new URL("https://" + host + rawPath); } catch { return res.status(400).end(); }
@@ -2239,16 +2336,18 @@ function main() {
     if (parsed.pathname === adminBase || parsed.pathname.startsWith(adminBase + "/")) {
       return res.status(404).end("not found");
     }
-    const site = findSiteByPrefix(config, parsed.pathname);
+    const { site, hostMatched } = findSiteForRequest(config, req, parsed.pathname);
     if (!site) return res.status(404).end("site not found");
-    const upstreamPath = site.proxyPrefix && (parsed.pathname === site.proxyPrefix || parsed.pathname.startsWith(site.proxyPrefix + "/"))
-      ? (parsed.pathname.slice(site.proxyPrefix.length) || "/") + parsed.search
-      : parsed.pathname + parsed.search;
+    const upstreamPath = hostMatched
+      ? parsed.pathname + parsed.search
+      : site.proxyPrefix && (parsed.pathname === site.proxyPrefix || parsed.pathname.startsWith(site.proxyPrefix + "/"))
+        ? (parsed.pathname.slice(site.proxyPrefix.length) || "/") + parsed.search
+        : parsed.pathname + parsed.search;
     return proxyRequest(site, req, res, upstreamPath, config.auditMaxBodyBytes, config.adminPath, captchaService);
   });
 
   const server = app.listen(config.port, config.bindHost, () => {
-    console.log(`Listening ${config.bindHost}:${config.port}  sites: ${config.sites.map(site => `${site.name} (${site.proxyPrefix || "/"})`).join(", ")}  admin: ${adminBase}`);
+    console.log(`Listening ${config.bindHost}:${config.port}  sites: ${config.sites.map(site => `${site.name} (${(site.proxyHosts || []).join(",") || site.proxyPrefix || "/"})`).join(", ")}  admin: ${adminBase}`);
   });
   monitorService.start();
 

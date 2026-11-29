@@ -23,12 +23,15 @@ function captureMatches(site, method, requestUrl) {
   if (String(method || '').toUpperCase() !== 'POST') return false;
   let pathname = '';
   try { pathname = new URL(requestUrl, site.targetBase).pathname; } catch { return false; }
+  const candidates = [pathname];
   if (site.proxyPrefix && (pathname === site.proxyPrefix || pathname.startsWith(site.proxyPrefix + '/'))) {
-    pathname = pathname.slice(site.proxyPrefix.length) || '/';
+    candidates.push(pathname.slice(site.proxyPrefix.length) || '/');
   }
   const config = site.payment;
-  if (config.capture_match_mode === 'literal') return pathname.includes(config.capture_url_pattern);
-  try { return new RegExp(config.capture_url_pattern).test(pathname); } catch { return false; }
+  return candidates.some(candidate => {
+    if (config.capture_match_mode === 'literal') return candidate.includes(config.capture_url_pattern);
+    try { return new RegExp(config.capture_url_pattern).test(candidate); } catch { return false; }
+  });
 }
 
 function injectPaymentCapture(html, site) {

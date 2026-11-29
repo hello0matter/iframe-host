@@ -21,8 +21,8 @@ node test-multisite-integration.js
 # 生成源站不可达时使用的 HTML/CSS/图片兜底缓存
 npm run refresh-fallback-cache
 
-# 4. 部署 iframe-host 到生产
-python deploy-current-fix.py
+# 4. 部署 iframe-host 到生产（推荐，带依赖安装与分阶段校验）
+python ops\deploy\deploy-callbacks.py
 
 # 5. 构建并部署 Java 管理前端（源码位于 iframe-host 外部）
 Set-Location D:\tmp\rouyi-ui-admin-vue2-full
@@ -54,6 +54,36 @@ python ops\deploy\deploy-yudao-admin.py
 - Java 管理后台：`/yudao-admin/`
 - 若依原生 API：`/admin-api/`（兼容旧前端构建）
 - 根路径 `/` 保留给 iframe-host 代理站点
+
+## 站点路由：优先按域名
+
+每个站点可以配置 `proxy_hosts`，例如：
+
+```json
+{
+  "id": "666ok",
+  "target_url": "https://8888ok.cc",
+  "proxy_prefix": "/666",
+  "proxy_hosts": ["666.hacket.top"]
+}
+```
+
+请求匹配顺序：
+
+1. 先看 `Host` 是否命中某个站点的 `proxy_hosts`；
+2. 命中域名时，原站路径从 `/` 原样转发，不再剥前缀，也不再注入 `/666`；
+3. 域名未命中时，才回退到旧的 `proxy_prefix` 路径匹配；
+4. 根路径 `/` 由“空前缀且没有域名”的默认站点兜底，只能有一个。
+
+`proxy_hosts` 支持精确域名和最左侧泛域名，例如 `666.hacket.top`、`*.hacket.top`。精确域名优先于泛域名。不同站点不能重复绑定同一个域名。
+
+域名路由还需要三件事，缺一不可：
+
+- DNS：给域名或泛域名加 A/AAAA 记录，指向服务器；
+- 证书：单独子域名可用 HTTP-01，泛域名通常需要 DNS-01；
+- Nginx：把该域名加入对应 `server_name`，并确保反代到同一个 Node 服务。
+
+旧路径前缀仍然保留，避免旧书签、旧支付回跳和已经发出的链接立即失效。后台把“代理域名”作为主配置，“旧路径前缀”标为可选兼容项。确认所有链接迁移后，再把前缀清空即可。
 
 默认根站点的上游当前配置为 `https://www.libaisec.com`。如果根路径返回 `504`，先检查服务器到该上游的出站连通性；这与 `/yudao-api/` Java 路由无关。
 

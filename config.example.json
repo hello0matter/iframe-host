@@ -32,6 +32,7 @@
       "value_rules_enabled": true,
       "target_url": "https://docs.example.com/",
       "proxy_prefix": "/internal-content",
+      "proxy_hosts": ["docs.example.com"],
       "replace_rules": [
         {
           "comment": "Example: redirect a download to a controlled file",

@@ -319,14 +319,15 @@ function createCallbackService({ stateFile, getSite, env = process.env, now = Da
       for (const j of next.jobs) if (j.status === 'waiting_page' && j.page_deadline <= now()) { j.status = 'failed'; j.error = 'CALLBACK_PAGE_EXPIRED'; }
     });
   }
-  function registerPage(siteId, body) {
+  function registerPage(siteId, body, options = {}) {
     const site = pageSite(siteId);
     prunePages();
     if (typeof body.order_ref !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(body.order_ref) || typeof body.path !== 'string') fail('CALLBACK_PAGE_BINDING_INVALID');
     let url;
     try { url = new URL(body.path,'https://page.invalid'); } catch { fail('CALLBACK_PAGE_BINDING_INVALID'); }
     const prefix = site.proxyPrefix || '';
-    if (url.origin !== 'https://page.invalid' || url.pathname !== body.path || (prefix && url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) || /^\/(?:__ih|admin|internal-content-admin)(?:\/|$)/.test(url.pathname)) fail('CALLBACK_PAGE_BINDING_INVALID');
+    const hostRouted = options.hostRouted === true;
+    if (url.origin !== 'https://page.invalid' || url.pathname !== body.path || (!hostRouted && prefix && url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) || /^\/(?:__ih|admin|internal-content-admin)(?:\/|$)/.test(url.pathname)) fail('CALLBACK_PAGE_BINDING_INVALID');
     if (pages.size >= 200) fail('CALLBACK_PAGE_LIMIT',503);
     const page_ref = crypto.randomBytes(24).toString('hex');
     const secret = crypto.randomBytes(32).toString('hex');

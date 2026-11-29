@@ -65,7 +65,7 @@ async function createVmqCheckout(body, service, options = {}) {
   };
 }
 
-function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) {
+function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, getSiteForHost }) {
   app.get('/__ih/callback/admin.js', (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.sendFile(path.join(__dirname,'public','callback-admin.js'));
@@ -98,9 +98,12 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) 
       const siteId = req.params.siteId;
       if (req.params.action === 'register') {
         const pathname = body.path;
-        const owner = typeof pathname === 'string' && getSites().filter(s => s.enabled && (!s.proxyPrefix || pathname === s.proxyPrefix || pathname.startsWith(s.proxyPrefix+'/'))).sort((a,b) => (b.proxyPrefix || '').length - (a.proxyPrefix || '').length)[0];
+        const hostSite = typeof getSiteForHost === 'function' ? getSiteForHost(req) : null;
+        const pathOwner = typeof pathname === 'string' && getSites().filter(s => s.enabled && (!s.proxyPrefix ? !(s.proxyHosts || []).length : (pathname === s.proxyPrefix || pathname.startsWith(s.proxyPrefix+'/')))).sort((a,b) => (b.proxyPrefix || '').length - (a.proxyPrefix || '').length)[0];
+        const owner = hostSite || pathOwner;
+        const hostRouted = !!hostSite && hostSite.id === siteId;
         if (owner?.id !== siteId || pathname === adminBase || pathname.startsWith(adminBase+'/')) throw new CallbackError('CALLBACK_PAGE_BINDING_INVALID');
-        return res.json({data:service.registerPage(siteId,body)});
+        return res.json({data:service.registerPage(siteId,body,{hostRouted})});
       }
       if (req.params.action === 'ack') return res.json(service.acknowledgePage(siteId,body));
       const controller = new AbortController();
