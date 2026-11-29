@@ -15,6 +15,7 @@ public final class AgentConfig {
     public String deviceId = "";
     public String token = "";
     public boolean autoConfirm = false;
+    public boolean rootMode = false;
 
     public static AgentConfig load(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -24,6 +25,7 @@ public final class AgentConfig {
         config.deviceId = prefs.getString("device_id", "phone-1");
         config.token = prefs.getString("token", "");
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
+        config.rootMode = prefs.getBoolean("root_mode", false);
         return config;
     }
 
@@ -34,6 +36,7 @@ public final class AgentConfig {
                 .putString("device_id", deviceId)
                 .putString("token", token)
                 .putBoolean("auto_confirm", autoConfirm)
+                .putBoolean("root_mode", rootMode)
                 .apply();
     }
 
@@ -76,6 +79,7 @@ public final class AgentConfig {
             config.deviceId = safe(uri.getQueryParameter("device"));
             config.token = safe(uri.getQueryParameter("token"));
             config.autoConfirm = "1".equals(uri.getQueryParameter("auto"));
+            config.rootMode = "1".equals(uri.getQueryParameter("root"));
             if (config.baseUrl.isEmpty() || config.siteId.isEmpty() || config.token.isEmpty()) return null;
             if (config.deviceId.isEmpty()) config.deviceId = "phone-1";
             return config;

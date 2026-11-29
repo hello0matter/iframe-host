@@ -1,0 +1,473 @@
+package top.hacket.ihagent;
+
+import android.content.Context;
+import android.util.Xml;
+
+import org.xmlpull.v1.XmlPullParser;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Optional root assistance.
+ *
+ * <p>This class only performs setup that the user could do by hand: grant runtime
+ * permissions, enable the accessibility service, whitelist battery optimisation and
+ * tap an existing payment button after checking the foreground app and the amount.
+ * It never enters a password, never touches fingerprint/face verification and never
+ * tries to bypass a risk-control page.</p>
+ */
+public final class RootHelper {
+    public static final String ALIPAY_PACKAGE = "com.eg.android.AlipayGphone";
+
+    /** -1 unknown, 0 unavailable, 1 available. */
+    public static volatile int rootKnown = -1;
+    public static volatile String lastSummary = "";
+
+    private static final String[] AUTH_KEYWORDS = {
+            "支付密码", "请输入密码", "输入密码", "银行卡密码",
+            "指纹", "面容", "人脸", "刷脸", "生物识别",
+            "安全验证", "身份验证", "验证身份", "短信验证", "验证码",
+            "风控", "风险提示", "数字证书", "安全控件"
+    };
+
+    private static final String[] PAY_TARGETS = {
+            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值"
+    };
+
+    private RootHelper() {}
+
+    public static String statusLine() {
+        if (rootKnown == 1) return "Root: 已授权";
+        if (rootKnown == 0) return "Root: 不可用";
+        return "Root: 未检测";
+    }
+
+    public static boolean isRootAvailable() {
+        ShellResult result = sh("id", 8);
+        boolean ok = result.ok() && result.output.contains("uid=0");
+        rootKnown = ok ? 1 : 0;
+        return ok;
+    }
+
+    /**
+     * Grant notification permission, enable the accessibility service (keeping any
+     * service that was already enabled), and whitelist battery optimisation.
+     */
+    public static String ensureSetup(Context context) {
+        StringBuilder report = new StringBuilder();
+        ShellResult id = sh("id", 10);
+        if (!id.ok() || !id.output.contains("uid=0")) {
+            rootKnown = 0;
+            lastSummary = "Root 不可用：没有拿到 su 授权";
+            return lastSummary;
+        }
+        rootKnown = 1;
+        report.append("Root 已授权\n");
+
+        String pkg = context.getPackageName();
+
+        ShellResult grant = sh("pm grant " + pkg + " android.permission.POST_NOTIFICATIONS", 10);
+        report.append(grant.ok() ? "通知权限: 已授权\n" : "通知权限: 跳过（系统版本不支持或已授权）\n");
+
+        sh("appops set " + pkg + " POST_NOTIFICATION allow", 10);
+        sh("cmd appops set " + pkg + " RUN_IN_BACKGROUND allow", 10);
+        sh("cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow", 10);
+
+        String component = pkg + "/" + AutoConfirmService.class.getName();
+        ShellResult current = sh("settings get secure enabled_accessibility_services", 10);
+        String existing = current.output == null ? "" : current.output.trim();
+        if ("null".equals(existing)) existing = "";
+        List<String> services = new ArrayList<>();
+        for (String part : existing.split(":")) {
+            String value = part.trim();
+            if (!value.isEmpty() && !services.contains(value)) services.add(value);
+        }
+        if (!services.contains(component)) services.add(component);
+        StringBuilder merged = new StringBuilder();
+        for (String service : services) {
+            if (merged.length() > 0) merged.append(':');
+            merged.append(service);
+        }
+        ShellResult putServices = sh("settings put secure enabled_accessibility_services " + quote(merged.toString()), 10);
+        ShellResult putEnabled = sh("settings put secure accessibility_enabled 1", 10);
+        report.append(putServices.ok() && putEnabled.ok()
+                ? "无障碍服务: 已开启\n"
+                : "无障碍服务: 写入失败，请在系统设置中手动开启\n");
+
+        ShellResult whitelist = sh("dumpsys deviceidle whitelist +" + pkg, 10);
+        sh("cmd deviceidle whitelist +" + pkg, 10);
+        report.append(whitelist.ok() ? "电池优化: 已忽略\n" : "电池优化: 请在系统设置中手动关闭\n");
+
+        String summary = report.toString().trim();
+        lastSummary = summary;
+        return summary;
+    }
+
+    /**
+     * Inspect the current Alipay screen and tap a payment button only when the
+     * expected amount is visible and no authentication page is detected.
+     */
+    public static TapResult tapPaymentButton(String expectedAmount) {
+        if (!isRootAvailable()) {
+            return new TapResult("ERROR", "root unavailable");
+        }
+        ShellResult focus = sh("dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'; "
+                + "dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity'", 10);
+        if (!focus.output.contains(ALIPAY_PACKAGE)) {
+            return new TapResult("NOT_FOREGROUND", trim(focus.output, 160));
+        }
+
+        String xml = dumpUi();
+        if (xml == null) {
+            return new TapResult("ERROR", "uiautomator dump failed");
+        }
+        Node root;
+        try {
+            root = parse(xml);
+        } catch (Exception error) {
+            return new TapResult("ERROR", "ui parse failed: " + error.getMessage());
+        }
+        if (root == null) return new TapResult("ERROR", "empty ui tree");
+
+        List<Node> nodes = new ArrayList<>();
+        flatten(root, nodes, 0);
+        String pageText = collectText(nodes);
+
+        String auth = findAuth(nodes, pageText);
+        if (auth != null) {
+            return new TapResult("AUTH_REQUIRED", auth);
+        }
+        if (!amountMatches(pageText, expectedAmount)) {
+            return new TapResult("AMOUNT_MISMATCH", "amount=" + expectedAmount + " page=" + trim(pageText, 100));
+        }
+
+        Node target = findTarget(nodes);
+        if (target == null) {
+            return new TapResult("NOT_FOUND", "payment button not found");
+        }
+        int[] center = center(target);
+        if (center == null) {
+            return new TapResult("ERROR", "payment button has no bounds");
+        }
+        ShellResult click = sh("input tap " + center[0] + " " + center[1], 10);
+        if (!click.ok()) {
+            return new TapResult("ERROR", "input tap failed: " + trim(click.output, 100));
+        }
+        return new TapResult("CLICKED", "clicked " + textOf(target) + " at " + center[0] + "," + center[1], center[0], center[1]);
+    }
+
+    private static String dumpUi() {
+        String command = "uiautomator dump --compressed /data/local/tmp/ih-ui.xml >/dev/null 2>&1; "
+                + "cat /data/local/tmp/ih-ui.xml";
+        ShellResult result = sh(command, 20);
+        if (!result.output.contains("<hierarchy")) {
+            command = "uiautomator dump /data/local/tmp/ih-ui.xml >/dev/null 2>&1; "
+                    + "cat /data/local/tmp/ih-ui.xml";
+            result = sh(command, 20);
+        }
+        if (!result.output.contains("<hierarchy")) return null;
+        int start = result.output.indexOf("<?xml");
+        if (start < 0) start = result.output.indexOf("<hierarchy");
+        return result.output.substring(start);
+    }
+
+    private static Node parse(String xml) throws Exception {
+        XmlPullParser parser = Xml.newPullParser();
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
+        parser.setInput(new StringReader(xml));
+        Node root = null;
+        ArrayList<Node> stack = new ArrayList<>();
+        int event;
+        while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && "node".equals(parser.getName())) {
+                Node node = new Node();
+                node.text = attr(parser, "text");
+                node.desc = attr(parser, "content-desc");
+                node.cls = attr(parser, "class");
+                node.clickable = "true".equals(attr(parser, "clickable"));
+                node.enabled = !"false".equals(attr(parser, "enabled"));
+                node.password = "true".equals(attr(parser, "password"));
+                node.bounds = parseBounds(attr(parser, "bounds"));
+                if (stack.isEmpty()) {
+                    root = node;
+                } else {
+                    Node parent = stack.get(stack.size() - 1);
+                    node.parent = parent;
+                    parent.children.add(node);
+                }
+                stack.add(node);
+            } else if (event == XmlPullParser.END_TAG && "node".equals(parser.getName()) && !stack.isEmpty()) {
+                stack.remove(stack.size() - 1);
+            }
+        }
+        return root;
+    }
+
+    private static String attr(XmlPullParser parser, String name) {
+        String value = parser.getAttributeValue(null, name);
+        return value == null ? "" : value;
+    }
+
+    private static int[] parseBounds(String bounds) {
+        if (bounds == null) return null;
+        String value = bounds.trim();
+        int open = value.indexOf('[');
+        int close = value.indexOf(']');
+        if (open < 0 || close < 0) return null;
+        String[] first = value.substring(open + 1, close).split(",");
+        int nextOpen = value.indexOf('[', close);
+        int nextClose = value.indexOf(']', nextOpen + 1);
+        if (nextOpen < 0 || nextClose < 0) return null;
+        String[] second = value.substring(nextOpen + 1, nextClose).split(",");
+        if (first.length != 2 || second.length != 2) return null;
+        try {
+            int left = Integer.parseInt(first[0].trim());
+            int top = Integer.parseInt(first[1].trim());
+            int right = Integer.parseInt(second[0].trim());
+            int bottom = Integer.parseInt(second[1].trim());
+            if (right <= left || bottom <= top) return null;
+            return new int[]{left, top, right, bottom};
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private static void flatten(Node node, List<Node> out, int depth) {
+        if (node == null || depth > 60 || out.size() > 3000) return;
+        out.add(node);
+        for (Node child : node.children) flatten(child, out, depth + 1);
+    }
+
+    private static String collectText(List<Node> nodes) {
+        StringBuilder builder = new StringBuilder();
+        for (Node node : nodes) {
+            if (!visible(node)) continue;
+            String text = textOf(node);
+            if (text.isEmpty()) continue;
+            if (builder.length() > 0) builder.append(' ');
+            builder.append(text);
+            if (builder.length() > 20000) break;
+        }
+        return builder.toString();
+    }
+
+    private static String findAuth(List<Node> nodes, String pageText) {
+        String normalized = norm(pageText);
+        for (String keyword : AUTH_KEYWORDS) {
+            if (normalized.contains(norm(keyword))) return "auth page: " + keyword;
+        }
+        for (Node node : nodes) {
+            if (visible(node) && node.password) return "password field";
+        }
+        return null;
+    }
+
+    private static boolean amountMatches(String pageText, String expectedAmount) {
+        String amount = expectedAmount == null ? "" : expectedAmount.trim().replace(",", "");
+        if (amount.isEmpty()) return false;
+        String digits = amount.replaceAll("[^0-9.]", "");
+        if (digits.isEmpty()) return false;
+
+        String page = pageText.replace(",", "").replace(" ", "");
+        Set<String> variants = new LinkedHashSet<>();
+        variants.add(digits);
+        try {
+            BigDecimal value = new BigDecimal(digits);
+            variants.add(value.stripTrailingZeros().toPlainString());
+            String two = value.setScale(2, RoundingMode.HALF_UP).toPlainString();
+            variants.add(two);
+            variants.add(new BigDecimal(two).stripTrailingZeros().toPlainString());
+        } catch (NumberFormatException ignored) {
+            variants.add(amount);
+        }
+
+        for (String variant : variants) {
+            if (variant == null || variant.isEmpty()) continue;
+            String regex = "(?<![0-9.])" + Pattern.quote(variant) + "(?![0-9])";
+            if (Pattern.compile(regex).matcher(page).find()) return true;
+        }
+        return false;
+    }
+
+    private static Node findTarget(List<Node> nodes) {
+        Node fallback = null;
+        for (Node node : nodes) {
+            if (!visible(node) || !node.enabled) continue;
+            String text = norm(textOf(node));
+            if (text.isEmpty()) continue;
+            if (!exactTarget(text)) continue;
+            if (node.clickable || clickableAncestor(node, 0) != null) return node;
+            if (fallback == null) fallback = node;
+        }
+        if (fallback != null) return fallback;
+
+        for (Node node : nodes) {
+            if (!visible(node) || !node.enabled) continue;
+            String text = norm(textOf(node));
+            if (text.isEmpty() || !containsTarget(text)) continue;
+            if (node.clickable || clickableAncestor(node, 0) != null) return node;
+            if (fallback == null) fallback = node;
+        }
+        return fallback;
+    }
+
+    private static boolean exactTarget(String text) {
+        for (String target : PAY_TARGETS) {
+            if (text.equals(norm(target))) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsTarget(String text) {
+        for (String target : PAY_TARGETS) {
+            if (text.contains(norm(target))) return true;
+        }
+        return false;
+    }
+
+    private static Node clickableAncestor(Node node, int depth) {
+        if (node == null || depth > 8) return null;
+        if (node.clickable) return node;
+        return clickableAncestor(node.parent, depth + 1);
+    }
+
+    private static int[] center(Node node) {
+        if (node == null || node.bounds == null) return null;
+        int[] b = node.bounds;
+        return new int[]{(b[0] + b[2]) / 2, (b[1] + b[3]) / 2};
+    }
+
+    private static boolean visible(Node node) {
+        return node != null && node.bounds != null;
+    }
+
+    private static String textOf(Node node) {
+        String text = node.text == null ? "" : node.text.trim();
+        if (!text.isEmpty()) return text;
+        return node.desc == null ? "" : node.desc.trim();
+    }
+
+    private static String norm(String text) {
+        return text == null ? "" : text.replaceAll("\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    private static String quote(String value) {
+        return "'" + value.replace("'", "'\''") + "'";
+    }
+
+    private static String trim(String text, int max) {
+        if (text == null) return "";
+        String value = text.replace('\n', ' ').replace('\r', ' ').trim();
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+
+    private static ShellResult sh(String command, int timeoutSeconds) {
+        Process process = null;
+        try {
+            process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+            final Process running = process;
+            final StringBuilder buffer = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(running.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        synchronized (buffer) {
+                            if (buffer.length() < 300000) buffer.append(line).append('\n');
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "ih-su-reader");
+            reader.setDaemon(true);
+            reader.start();
+
+            int exit = Integer.MIN_VALUE;
+            long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    exit = process.exitValue();
+                    break;
+                } catch (IllegalThreadStateException ignored) {
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            if (exit == Integer.MIN_VALUE) {
+                process.destroy();
+                exit = -1;
+            }
+            try {
+                reader.join(800);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            String output;
+            synchronized (buffer) {
+                output = buffer.toString();
+            }
+            return new ShellResult(exit, output);
+        } catch (Exception error) {
+            return new ShellResult(-1, "shell error: " + error.getMessage());
+        } finally {
+            if (process != null) process.destroy();
+        }
+    }
+
+    public static final class TapResult {
+        public final String state;
+        public final String detail;
+        public final int x;
+        public final int y;
+
+        TapResult(String state, String detail) {
+            this(state, detail, 0, 0);
+        }
+
+        TapResult(String state, String detail, int x, int y) {
+            this.state = state;
+            this.detail = detail;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    private static final class ShellResult {
+        final int exitCode;
+        final String output;
+
+        ShellResult(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output == null ? "" : output;
+        }
+
+        boolean ok() {
+            return exitCode == 0;
+        }
+    }
+
+    private static final class Node {
+        String text = "";
+        String desc = "";
+        String cls = "";
+        boolean clickable;
+        boolean enabled = true;
+        boolean password;
+        int[] bounds;
+        Node parent;
+        final List<Node> children = new ArrayList<>();
+    }
+}

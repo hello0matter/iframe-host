@@ -111,6 +111,19 @@
             android:text="自动点击“立即付款/确认支付”（需开启无障碍）"
             android:textSize="13sp" />
 
+        <CheckBox
+            android:id="@+id/rootMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root 模式（自动授权 + 点击兜底，仍需勾选上面的自动确认）"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/rootSetup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root 一键授权（权限/无障碍/电池）" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

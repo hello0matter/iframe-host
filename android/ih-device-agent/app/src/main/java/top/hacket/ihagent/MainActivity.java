@@ -25,6 +25,8 @@ public class MainActivity extends Activity {
     private EditText deviceToken;
     private EditText pairingInput;
     private CheckBox autoConfirm;
+    private CheckBox rootMode;
+    private Button rootSetup;
     private Button toggleService;
     private TextView status;
     private TextView logView;
@@ -35,6 +37,7 @@ public class MainActivity extends Activity {
         public void run() {
             status.setText(AgentService.lastStatus
                     + "\n无障碍自动确认: " + (isAccessibilityEnabled() ? "已开启" : "未开启")
+                    + "\n" + RootHelper.statusLine()
                     + "\n设备: " + Build.MANUFACTURER + " " + Build.MODEL);
             logView.setText(AgentLog.dump());
             toggleService.setText(AgentService.running ? "停止" : "启动");
@@ -53,6 +56,8 @@ public class MainActivity extends Activity {
         deviceToken = findViewById(R.id.deviceToken);
         pairingInput = findViewById(R.id.pairingInput);
         autoConfirm = findViewById(R.id.autoConfirm);
+        rootMode = findViewById(R.id.rootMode);
+        rootSetup = findViewById(R.id.rootSetup);
         toggleService = findViewById(R.id.toggleService);
         status = findViewById(R.id.status);
         logView = findViewById(R.id.logView);
@@ -63,9 +68,11 @@ public class MainActivity extends Activity {
         deviceId.setText(config.deviceId);
         deviceToken.setText(config.token);
         autoConfirm.setChecked(config.autoConfirm);
+        rootMode.setChecked(config.rootMode);
 
         findViewById(R.id.applyPairing).setOnClickListener(view -> applyPairing());
         toggleService.setOnClickListener(view -> toggle());
+        rootSetup.setOnClickListener(view -> runRootSetup());
         findViewById(R.id.openAccessibility).setOnClickListener(view ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         findViewById(R.id.ignoreBattery).setOnClickListener(view -> requestIgnoreBattery());
@@ -77,6 +84,9 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 10);
+        }
+        if (config.rootMode && RootHelper.rootKnown < 0) {
+            new Thread(() -> RootHelper.isRootAvailable(), "ih-root-check").start();
         }
     }
 
@@ -91,6 +101,7 @@ public class MainActivity extends Activity {
         deviceId.setText(config.deviceId);
         deviceToken.setText(config.token);
         autoConfirm.setChecked(config.autoConfirm);
+        rootMode.setChecked(config.rootMode);
         toast("已填充，点启动");
     }
 
@@ -117,8 +128,28 @@ public class MainActivity extends Activity {
         config.deviceId = deviceId.getText().toString().trim();
         config.token = deviceToken.getText().toString().trim();
         config.autoConfirm = autoConfirm.isChecked();
+        config.rootMode = rootMode.isChecked();
         config.save(this);
         return config;
+    }
+
+    private void runRootSetup() {
+        rootSetup.setEnabled(false);
+        toast("正在申请 Root 授权…");
+        new Thread(() -> {
+            String report = RootHelper.ensureSetup(this);
+            boolean available = RootHelper.rootKnown == 1;
+            handler.post(() -> {
+                rootSetup.setEnabled(true);
+                if (available) {
+                    rootMode.setChecked(true);
+                    collect();
+                }
+                toast(available ? "Root 授权完成" : "Root 不可用，请先在 Root 管理器里允许本应用");
+                logView.setText(AgentLog.dump());
+            });
+            AgentLog.add("Root 一键授权: " + report.replace("\n", " | "));
+        }, "ih-root-setup").start();
     }
 
     private void requestIgnoreBattery() {

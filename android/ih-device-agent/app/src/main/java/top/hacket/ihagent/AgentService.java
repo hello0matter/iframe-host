@@ -36,6 +36,7 @@ public class AgentService extends Service {
     public static volatile String lastStatus = "未启动";
 
     private final AtomicBoolean polling = new AtomicBoolean(false);
+    private final AtomicBoolean rootTapping = new AtomicBoolean(false);
     private ScheduledExecutorService executor;
     private OkHttpClient http;
     private AgentConfig config;
@@ -84,6 +85,12 @@ public class AgentService extends Service {
         lastStatus = "运行中 · " + config.siteId + " / " + config.deviceId;
         AgentLog.add("服务启动 " + config.base() + " site=" + config.siteId + " device=" + config.deviceId);
         registerDevice();
+        if (config.rootMode) {
+            new Thread(() -> {
+                String report = RootHelper.ensureSetup(this);
+                AgentLog.add("Root 初始化: " + report.replace("\n", " | "));
+            }, "ih-root-init").start();
+        }
         return START_STICKY;
     }
 
@@ -178,6 +185,9 @@ public class AgentService extends Service {
             AgentLog.add("已打开" + kind + ": " + trim(uri));
             lastStatus = "已打开任务 " + shortId(taskId) + " 金额 " + amount;
             report(taskId, "opened", "opened " + kind + " amount=" + amount);
+            if (config.rootMode && config.autoConfirm) {
+                scheduleRootTap(taskId, amount);
+            }
         } catch (Exception error) {
             AgentLog.add("打开失败: " + error.getMessage());
             report(taskId, "failed", "launch failed: " + error.getMessage());
@@ -191,7 +201,10 @@ public class AgentService extends Service {
                 body.put("site_id", config.siteId);
                 body.put("device_id", config.deviceId);
                 body.put("name", Build.MANUFACTURER + " " + Build.MODEL);
-                body.put("capabilities", new org.json.JSONArray().put("open_qr").put("alipay"));
+                org.json.JSONArray capabilities = new org.json.JSONArray().put("open_qr").put("alipay");
+                if (config.autoConfirm) capabilities.put("auto_confirm");
+                if (config.rootMode) capabilities.put("root");
+                body.put("capabilities", capabilities);
                 Request request = new Request.Builder()
                         .url(config.registerUrl())
                         .header("x-ih-device-token", config.token)
@@ -204,6 +217,46 @@ public class AgentService extends Service {
                 AgentLog.add("设备注册异常: " + error.getMessage());
             }
         }, "ih-register").start();
+    }
+
+    private void scheduleRootTap(String taskId, String amount) {
+        if (!rootTapping.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                Thread.sleep(2500);
+                String lastState = "";
+                while (running
+                        && !AgentState.confirmClicked
+                        && taskId.equals(AgentState.currentTaskId)
+                        && System.currentTimeMillis() < AgentState.confirmUntil) {
+                    RootHelper.TapResult result = RootHelper.tapPaymentButton(amount);
+                    if (!result.state.equals(lastState)) {
+                        AgentLog.add("Root 点击: " + result.state + " " + result.detail);
+                        lastState = result.state;
+                    }
+                    if ("CLICKED".equals(result.state)) {
+                        AgentState.confirmClicked = true;
+                        report(taskId, "user_confirmed", "root clicked: " + result.detail);
+                        return;
+                    }
+                    if ("AUTH_REQUIRED".equals(result.state)) {
+                        AgentState.confirmClicked = true;
+                        report(taskId, "failed", "AUTH_REQUIRED: " + result.detail + " (需要人工完成验证)");
+                        return;
+                    }
+                    try {
+                        Thread.sleep(1800);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                rootTapping.set(false);
+            }
+        }, "ih-root-tap").start();
     }
 
     private void report(String taskId, String status, String message) {
