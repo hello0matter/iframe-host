@@ -2017,13 +2017,18 @@ function main() {
   app.disable("x-powered-by");
   const captchaService = createCaptchaService({ stateFile: process.env.CAPTCHA_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'captcha-budget.json') });
 
-  const callbackService = createCallbackService({ stateFile: process.env.CALLBACK_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'callback-state.json'), getSite: id => config.sites.find(s => s.id === id) });
-  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites });
   const paymentService = createPaymentService({
     stateFile: process.env.PAYMENT_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'payment-state.json'),
     getSites: () => config.sites,
   });
+  const callbackService = createCallbackService({ stateFile: process.env.CALLBACK_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'callback-state.json'), getSite: id => config.sites.find(s => s.id === id) });
+  mountCallbackRoutes(app, { service: callbackService, adminBase, ensureAuth, getSites: () => config.sites, paymentService });
   mountPaymentRoutes(app, { service: paymentService, adminBase, ensureAuth, getSites: () => config.sites });
+  try {
+    for (const row of callbackService.paymentEvents()) {
+      try { paymentService.recordVmqPayment(row.site_id, row.event, { source: 'vmq_callback', job_id: row.job_id }); } catch {}
+    }
+  } catch {}
   const monitorService = createSiteMonitorService({
     stateFile: process.env.SITE_MONITOR_STATE_FILE || path.join(path.dirname(CONFIG_FILE), 'site-monitor-state.json'),
     getSites: () => config.sites,

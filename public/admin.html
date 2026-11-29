@@ -271,7 +271,7 @@ en: {
 "payment.approval":"Require user approval","payment.approvalYes":"Yes — wait for an administrator","payment.approvalNo":"No — create and queue",
 "payment.autoDispatch":"Dispatch automatically","payment.autoYes":"Yes — queue for the phone agent","payment.deviceId":"Phone agent device ID",
 "payment.deviceTokenEnv":"Device token environment variable","payment.deviceTokenHint":"Enter the variable name only. Set the real token on the server.",
-"payment.refresh":"Load recent intents","payment.loading":"Loading recent payment tasks…","payment.loaded":"Recent payment tasks loaded.","payment.failed":"Payment request failed: {message}","payment.none":"No payment intents yet.",
+"payment.refresh":"Load recent intents","payment.loading":"Loading recent payment tasks…","payment.loaded":"Recent payment tasks loaded.","payment.failed":"Payment request failed: {message}","payment.none":"No payment tasks yet. Turn on the site payment switch and complete one VMQ checkout payment; the signed callback creates a task automatically.","payment.sources":"Source: browser capture / VMQ checkout / VMQ settlement callback. Newest first.",
 "site.legacyPrefixNote":"This site still has a legacy path prefix",
 "site.legacyPrefixNoteTail":"for old links. New sites should use a proxy domain.",
 "site.clearLegacy":"Clear legacy prefix",
@@ -424,7 +424,7 @@ zh: {
 "payment.approval":"需要人工确认","payment.approvalYes":"是 — 等管理员确认","payment.approvalNo":"否 — 直接创建并排队",
 "payment.autoDispatch":"自动派发","payment.autoYes":"是 — 排队给手机助手","payment.deviceId":"手机助手设备 ID",
 "payment.deviceTokenEnv":"设备 Token 环境变量","payment.deviceTokenHint":"这里只填变量名，真实 Token 配在服务器上。",
-"payment.refresh":"读取最近支付任务","payment.loading":"正在读取最近支付任务…","payment.loaded":"最近支付任务已读取。","payment.failed":"支付请求失败：{message}","payment.none":"还没有支付任务。",
+"payment.refresh":"读取最近支付任务","payment.loading":"正在读取最近支付任务…","payment.loaded":"最近支付任务已读取。","payment.failed":"支付请求失败：{message}","payment.none":"还没有支付任务。请确认站点支付开关已开启，并完成一次 VMQ 收银台支付；到账回调会自动生成任务。","payment.sources":"来源：浏览器捕获 / VMQ 收银台 / VMQ 到账回调。按时间倒序显示。",
 "site.legacyPrefixNote":"本站在旧链接上仍保留兼容路径前缀",
 "site.legacyPrefixNoteTail":"。新站点请改用代理域名。",
 "site.clearLegacy":"清除旧路径",
@@ -1058,7 +1058,18 @@ async function loadPaymentRecent() {
     status('sitePaymentStatus', t('payment.loaded'));
     const box = $('sitePaymentLast');
     const intents = data.intents || [];
-    box.textContent = intents.length ? JSON.stringify({ summary: data.summary, intents }, null, 2) : t('payment.none');
+    if (!intents.length) box.textContent = t('payment.none');
+    else {
+      const lines = intents.map(item => [
+        item.created_at || '',
+        item.status || '',
+        item.order_ref || '',
+        (item.amount || '') + ' ' + (item.currency || ''),
+        item.source || ''
+      ].join('  |  '));
+      const nl = String.fromCharCode(10);
+      box.textContent = t('payment.sources') + nl + lines.join(nl);
+    }
     box.classList.remove('hidden');
   } catch (e) { status('sitePaymentStatus', t('payment.failed', { message: e.message }), true); }
 }

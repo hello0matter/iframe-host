@@ -311,6 +311,73 @@ function createPaymentService(options = {}) {
     write();
     return clone(task);
   }
+  function recordVmqPayment(siteId, payload, options = {}) {
+    load();
+    const site = siteById(siteId);
+    if (!site) throw new PaymentError('PAYMENT_SITE_NOT_FOUND', 404);
+    const config = sitePayment(site);
+    if (!config.enabled) throw new PaymentError('PAYMENT_DISABLED', 409);
+    const source = payload && typeof payload === 'object' ? payload : {};
+    const payId = String(source.payId || source.pay_id || source.order_ref || '').trim();
+    const amount = source.reallyPrice ?? source.really_price ?? source.price ?? source.amount;
+    const paidAt = Number(source.timestamp);
+    const paidAtIso = Number.isFinite(paidAt) && paidAt > 0 ? new Date(paidAt).toISOString() : null;
+    const normalized = normalizePaymentIntent({
+      adapter: 'vmq',
+      order_ref: payId,
+      amount,
+      channel: source.type === '2' || source.type === 2 ? 'wxpay' : 'alipay',
+      currency: 'CNY',
+      metadata: {
+        pay_id: payId,
+        event_id: String(source.eventId || source.event_id || '').slice(0, 128),
+        callback_job_id: String(options.job_id || '').slice(0, 64),
+      },
+    }, site);
+    let intent = state.intents.find(row => row.site_id === siteId && row.order_ref === normalized.order_ref && !['failed', 'cancelled', 'expired'].includes(row.status));
+    let created = false;
+    if (!intent) {
+      intent = {
+        id: crypto.randomUUID(),
+        site_id: siteId,
+        status: 'normalized',
+        execution: config.default_execution,
+        requires_user_approval: false,
+        ...normalized,
+        source: String(options.source || 'vmq_callback').slice(0, 80),
+        events: [],
+        created_at: paidAtIso || nowIso(now),
+        updated_at: paidAtIso || nowIso(now),
+        settled_at: null,
+        fulfilled_at: null,
+      };
+      event(intent, 'detected', { source: intent.source, callback_job_id: options.job_id || '' });
+      event(intent, 'normalized', { adapter: normalized.adapter });
+      state.intents.unshift(intent);
+      created = true;
+    }
+    if (intent.status === 'settled' || intent.status === 'fulfilled') {
+      return { intent: clone(intent), duplicate: true, created: false, mismatch: false };
+    }
+    if (!amountMatches(normalized.amount, intent.amount)) {
+      intent.status = 'needs_review';
+      event(intent, 'settlement_mismatch', { order_ref: normalized.order_ref, amount: normalized.amount });
+      write();
+      return { intent: clone(intent), duplicate: false, created, mismatch: true };
+    }
+    intent.status = 'settled';
+    intent.settled_at = paidAtIso || nowIso(now);
+    intent.settlement = {
+      order_ref: normalized.order_ref,
+      amount: normalized.amount,
+      source: String(options.source || 'vmq_callback').slice(0, 80),
+      evidence: 'vmq:' + String(source.eventId || source.event_id || '').slice(0, 128),
+    };
+    event(intent, 'settled', { order_ref: normalized.order_ref, amount: normalized.amount, callback_job_id: options.job_id || '' });
+    prune();
+    write();
+    return { intent: clone(intent), duplicate: false, created, mismatch: false };
+  }
   function tokenForSite(siteId) {
     const site = siteById(siteId);
     const config = site ? sitePayment(site) : normalizePaymentConfig(null);
@@ -329,6 +396,7 @@ function createPaymentService(options = {}) {
     getTask: id => { load(); const task = state.tasks.find(row => row.id === id); return task ? clone(task) : null; },
     dispatchIntent: (id, options) => { load(); return dispatchIntent(findIntent(id), options); },
     settleIntent,
+    recordVmqPayment,
     fulfillIntent,
     cancelIntent,
     registerDevice,

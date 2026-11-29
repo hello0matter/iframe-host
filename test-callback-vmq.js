@@ -113,8 +113,13 @@ async function main() {
     process.env.IH_CALLBACK_VMQ_KEY = key;
 
     await new Promise(resolve => server.close(resolve));
+    const paymentCalls = [];
+    const paymentService = {
+      createIntent(siteId,input,options) { paymentCalls.push({type:'checkout',siteId,input,options}); return {intent:{id:'intent-checkout'},duplicate:false}; },
+      recordVmqPayment(siteId,payload,options) { paymentCalls.push({type:'callback',siteId,payload,options}); return {intent:{id:'intent-callback'},duplicate:false}; },
+    };
     const checkoutApp = express();
-    mountCallbackRoutes(checkoutApp,{service,adminBase:'/admin',getSites:()=>[site,other],
+    mountCallbackRoutes(checkoutApp,{service,adminBase:'/admin',getSites:()=>[site,other],paymentService,
       ensureAuth:(req,res,next)=>req.get('authorization')==='Bearer test' ? next() : res.sendStatus(401)});
     server = checkoutApp.listen(0,'127.0.0.1');
     await new Promise(resolve => server.once('listening',resolve));
@@ -133,12 +138,17 @@ async function main() {
     assert.equal(created.status,201);
     const { data: order } = await created.json();
     assert.equal(order.amountDue,'1.02');
+    assert.equal(paymentCalls.some(call => call.type === 'checkout' && call.input.order_ref === 'new-order' && call.options.source === 'vmq_checkout'), true);
     assert.equal(new URL(order.checkoutUrl).searchParams.get('accessToken'),'checkout-token');
     assert.equal(new URL(order.qrImageUrl).searchParams.get('url'),order.qrCodeContent);
     const publicUrl = 'http://127.0.0.1:' + server.address().port + '/__ih/vmq/checkout/demo?pay_id=order-123&price=1.00&type=2';
     const publicOrder = await fetch(publicUrl,{redirect:'manual'});
     assert.equal(publicOrder.status,302);
     assert.equal(publicOrder.headers.get('location'),order.checkoutUrl);
+    const paid = await fetch('http://127.0.0.1:' + server.address().port + '/__ih/callback/vmq/demo?' + signed());
+    assert.equal(paid.status,200);
+    assert.equal(await paid.text(),'success');
+    assert.equal(paymentCalls.some(call => call.type === 'callback' && call.payload.payId === 'order-123' && call.payload.reallyPrice === '1.01'), true);
     assert.equal((await fetch(publicUrl.replace('/demo?','/missing?'),{redirect:'manual'})).status,404);
     site.externalCallback.enabled = false;
     assert.equal((await fetch(publicUrl,{redirect:'manual'})).status,302);

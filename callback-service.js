@@ -118,6 +118,12 @@ function createCallbackService({ stateFile, getSite, env = process.env, now = Da
     if (!healthy) fail('CALLBACK_STORAGE_UNAVAILABLE',503);
     return { running, active_page_count: 0, active_browser_count: state.jobs.filter(j => j.lease && j.lease.expires_at >= now()).length, templates: clone(state.templates), jobs: state.jobs.slice(-100).reverse().map(j => ({ id: j.id, site_id: j.site_id, template_id: j.template_id, version: j.version, status: j.status, step: j.step, event_id: j.event_id, created_at: j.created_at, error: j.error || '' })), storage_healthy: healthy };
   }
+  function paymentEvents() {
+    if (!healthy) fail('CALLBACK_STORAGE_UNAVAILABLE',503);
+    return state.jobs
+      .filter(j => j.source === 'signed_vmq' && j.event && j.event.provider === 'vmq')
+      .map(j => ({ job_id: j.id, site_id: j.site_id, created_at: j.created_at, event: clone(j.event) }));
+  }
   function save(id, raw) {
     const draft = normalizeDraft(raw);
     return commit(next => {
@@ -295,7 +301,7 @@ function createCallbackService({ stateFile, getSite, env = process.env, now = Da
   }
   function review(id) { return patchJob(id,j => { if (j.status === 'running') fail('CALLBACK_BUSY',409); j.status = 'manual_review'; delete j.lease; }); }
   schedule();
-  return { list, save, publish, toggle, remove, receive, receiveVmq, run, test, bindingStatus, wake: schedule, browserStep, browserResult, review, job: id => safeJob(findJob(id)), status: () => ({ storage_healthy: healthy, running }) };
+  return { list, paymentEvents, save, publish, toggle, remove, receive, receiveVmq, run, test, bindingStatus, wake: schedule, browserStep, browserResult, review, job: id => safeJob(findJob(id)), status: () => ({ storage_healthy: healthy, running }) };
 }
 
 module.exports = { normalizeCallback, normalizeDraft, CallbackError, createCallbackService, runBackend };

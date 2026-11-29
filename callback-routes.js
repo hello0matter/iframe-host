@@ -55,6 +55,20 @@ async function createVmqCheckout(body, service, options = {}) {
     typeof order.payUrl !== 'string' || !order.payUrl || Number(order.reallyPrice) <= 0 ||
     !Number.isFinite(Number(order.reallyPrice))) throw new CallbackError('VMQ_CHECKOUT_STATUS_UNKNOWN', 502);
 
+  if (options.paymentService) {
+    try {
+      options.paymentService.createIntent(site_id, {
+        adapter: 'vmq',
+        order_ref: pay_id,
+        amount: Number(order.reallyPrice).toFixed(2),
+        qr_content: order.payUrl,
+        pay_url: order.payUrl,
+        channel: type === '2' ? 'wxpay' : 'alipay',
+        currency: 'CNY',
+        metadata: { pay_id: pay_id, order_id: order.orderId },
+      }, { source: 'vmq_checkout' });
+    } catch {}
+  }
   const checkout = new URL('/vmq/pay', publicOrigin);
   checkout.search = new URLSearchParams({ orderId: order.orderId, accessToken: order.accessToken });
   const image = new URL('/enQrcode', publicOrigin);
@@ -65,7 +79,7 @@ async function createVmqCheckout(body, service, options = {}) {
   };
 }
 
-function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) {
+function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, paymentService }) {
   app.get('/__ih/callback/admin.js', (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.sendFile(path.join(__dirname,'public','callback-admin.js'));
@@ -91,6 +105,18 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) 
     try {
       const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?') + 1) : '';
       const result = service.receiveVmq(req.params.siteId,query);
+      if (paymentService) {
+        try {
+          const params = new URLSearchParams(query);
+          paymentService.recordVmqPayment(req.params.siteId, {
+            payId: params.get('payId'),
+            reallyPrice: params.get('reallyPrice'),
+            price: params.get('price'),
+            type: params.get('type'),
+            eventId: params.get('eventId'),
+          }, { source: 'vmq_callback', job_id: result.job_id });
+        } catch {}
+      }
       res.setHeader('X-IH-Job-Id',result.job_id);
       res.status(200).type('text/plain').send(result.ack_body);
     } catch(e) { next(e); }
@@ -123,7 +149,7 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) 
       pay_id: req.query.pay_id,
       price: req.query.price,
       type: req.query.type,
-    }, service, { requireTemplate:false });
+    }, service, { requireTemplate:false, paymentService });
     res.redirect(302, data.checkoutUrl);
   }));
   const router = express.Router();
@@ -136,7 +162,7 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites }) 
     }
     const site = getSites().find(site => site.id === req.body?.site_id && site.enabled);
     if (!site) throw new CallbackError('VMQ_CHECKOUT_CALLBACK_UNREADY', 409);
-    res.status(201).json({ ok: true, data: await createVmqCheckout(req.body, service) });
+    res.status(201).json({ ok: true, data: await createVmqCheckout(req.body, service, { paymentService }) });
   }));
   router.post('/templates', route((req,res) => res.status(201).json({ ok: true, data: service.save(null,req.body) })));
   router.put('/templates/:id', route((req,res) => res.json({ ok: true, data: service.save(req.params.id,req.body) })));

@@ -162,7 +162,40 @@ Content-Type: application/json
 | `xp_pay` | XPAY / 收银台 | `out_trade_no` | `pay_amount` |
 | `vmq` | VMQ Suite | `orderId` | `reallyPrice` |
 
-### 5. 状态机
+### 5. VMQ 收银台与到账回调如何生成支付任务
+
+支付任务有两类来源，最终都会写进同一个支付任务文件：
+
+```text
+浏览器捕获的下单响应
+  └─ POST /__ih/payment/capture/<siteId>
+       └─ 生成 PaymentIntent（来源 browser_capture）
+
+VMQ 收银台
+  ├─ 打开 /__ih/vmq/checkout/<siteId>
+  │    └─ 创建 VMQ 订单后先记一条 PaymentIntent（来源 vmq_checkout）
+  └─ VMQ 手机端上报到账
+       └─ GET /__ih/callback/vmq/<siteId>
+            ├─ 验证 HMAC 签名并保存回调任务
+            └─ 按 payId + 金额生成或结算 PaymentIntent（来源 vmq_callback）
+```
+
+关键点：
+
+- 后台「读取最近支付任务」读取的是 `/etc/iframe-host/payment-state.json`，不是回调任务文件 `callback-state.json`。
+- 以前这两套数据是分开的，所以 VMQ 到账回调成功、回调任务里也有记录，但支付任务面板仍然为空。现在回调成功时会同步生成或结算支付任务。
+- 服务启动时会把历史 VMQ 回调回填成支付任务；同一 `payId` 只保留一条，重复回调不会重复生成。
+- 如果先有收银台订单、后到账金额不一致，任务会变成 `needs_review`，不会自动算成功。
+- 只开「支付功能开关」不会自动捕获原站响应；还需要打开「浏览器响应捕获」并填对 URL 规则。VMQ 收银台和 VMQ 到账回调不依赖浏览器捕获开关。
+
+排查顺序：
+
+1. 看后台「读取最近支付任务」是否有订单号和金额。
+2. 没有任务时，确认站点「支付功能开关」已开启。
+3. 用 VMQ 收银台付款后，确认 `/etc/iframe-host/callback-state.json` 里出现 `source: "signed_vmq"` 的任务。
+4. 如果回调任务有、支付任务没有，检查 `payment-state.json` 是否可写，以及服务日志是否有 `PAYMENT_*` 错误。
+
+### 6. 状态机
 
 ```text
 detected → normalized → awaiting_user_approval → dispatched
@@ -177,7 +210,7 @@ detected → normalized → awaiting_user_approval → dispatched
 
 后台「读取最近支付任务」可以看最近 5 条；接口是 `GET /<admin>/api/payments?site_id=<id>`。
 
-### 6. 手机助手协议
+### 7. 手机助手协议
 
 手机只负责打开二维码、调起支付宝、读取到账通知，不负责最终付款确认。
 
@@ -201,7 +234,7 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 
 设备 Token 按站点读取 `device_token_env`，默认 `IH_DEVICE_AGENT_TOKEN`。所有站点共用一个值时，也可以用这个默认变量。
 
-### 7. 安全边界
+### 8. 安全边界
 
 - 不读取、不保存支付密码。
 - 不自动点击「确认付款」。

@@ -121,6 +121,25 @@ async function main() {
   const auto = autoService.createIntent('s1', { adapter: 'xp_pay', order_ref: 'A-1', amount: '3.00', qr_content: 'https://pay.example/3' });
   assert.equal(auto.intent.status, 'waiting_settlement');
 
+  const vmqPaid = service.recordVmqPayment('s1', { payId: 'V-2', reallyPrice: '4.20', type: '2', eventId: 'payment-vmq-2', timestamp: String(time) }, { source: 'vmq_callback', job_id: 'job-2' });
+  assert.equal(vmqPaid.created, true);
+  assert.equal(vmqPaid.mismatch, false);
+  assert.equal(vmqPaid.intent.status, 'settled');
+  assert.equal(vmqPaid.intent.order_ref, 'V-2');
+  assert.equal(vmqPaid.intent.amount, '4.20');
+  assert.equal(vmqPaid.intent.channel, 'wxpay');
+  assert.equal(vmqPaid.intent.source, 'vmq_callback');
+  assert.equal(vmqPaid.intent.created_at, new Date(time).toISOString());
+  assert.equal(vmqPaid.intent.settled_at, new Date(time).toISOString());
+  const vmqAgain = service.recordVmqPayment('s1', { payId: 'V-2', reallyPrice: '4.20', type: '2', eventId: 'payment-vmq-2' }, { source: 'vmq_callback', job_id: 'job-2' });
+  assert.equal(vmqAgain.duplicate, true);
+  assert.equal(vmqAgain.created, false);
+  assert.equal(service.listIntents('s1').filter(row => row.order_ref === 'V-2').length, 1);
+  const checkoutPending = service.createIntent('s1', { adapter: 'vmq', order_ref: 'V-3', amount: '5.00', qr_content: 'https://pay.example/v3' }, { source: 'vmq_checkout' });
+  const vmqMismatch = service.recordVmqPayment('s1', { payId: 'V-3', reallyPrice: '6.00', type: '1', eventId: 'payment-vmq-3' });
+  assert.equal(vmqMismatch.mismatch, true);
+  assert.equal(service.getIntent(checkoutPending.intent.id).status, 'needs_review');
+
   assert.equal(service.registerDevice({ device_id: 'phone-1', name: 'Phone' }).id, 'phone-1');
   rejects(() => service.registerDevice({ device_id: 'bad id' }), 'PAYMENT_DEVICE_INVALID');
   assert.equal(service.summary().intents >= 2, true);
