@@ -59,6 +59,50 @@ curl -H "Host: 666.hacket.top" http://127.0.0.1:3030/dashboard
 
 生产验证：`curl -I https://666.hacket.top/login`，确认返回原站登录页而不是根站点页面。
 
+生产落地配置（2026-11-29 已在 38.55.194.201 生效）：
+
+```nginx
+# /etc/nginx/sites-available/iframe-host-hosts.conf
+server {
+    listen 80;
+    listen [::]:80;
+    server_name 666.hacket.top *.hacket.top;
+
+    location ^~ /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name 666.hacket.top *.hacket.top;
+
+    ssl_certificate     /etc/letsencrypt/live/hacket.top-0002/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/hacket.top-0002/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3030;   # 不要加尾斜杠
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 86400;
+    }
+}
+```
+
+- `*.hacket.top` 通配：以后新增站点域名只改后台 `proxy_hosts`，不用每次动 Nginx。精确域名（如 `www.hacket.top`）仍由各自的 server 块优先匹配。
+- DNS 里 `*` 只覆盖子域，不覆盖根域，所以 `@` 记录必须单独存在。
+- 证书扩容（普通子域名走 HTTP-01，泛域名证书才需要 DNS-01）：
+
+```bash
+certbot --nginx --cert-name hacket.top-0002 --expand \
+  -d hacket.top -d www.hacket.top -d 666.hacket.top
+nginx -t && systemctl reload nginx
+```
+
 ### 关键规则
 
 1. Node 代理的 `proxy_pass` **不能**写尾斜杠：`proxy_pass http://127.0.0.1:3030;`

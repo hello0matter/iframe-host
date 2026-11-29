@@ -80,7 +80,7 @@ python ops\deploy\deploy-yudao-admin.py
 
 - DNS：给域名或泛域名加 A/AAAA 记录，指向服务器；
 - 证书：单独子域名可用 HTTP-01，泛域名通常需要 DNS-01；
-- Nginx：把该域名加入对应 `server_name`，并确保反代到同一个 Node 服务。
+- Nginx：把该域名加入对应 `server_name`，并确保反代到同一个 Node 服务。生产已配置 `server_name 666.hacket.top *.hacket.top` 通配块，新增站点域名只需在后台填 `proxy_hosts`，不用每次改 Nginx；完整 Nginx 片段和 certbot 扩容命令见 [docs/IFRAME_HOST_OPERATIONS.md](docs/IFRAME_HOST_OPERATIONS.md)。
 
 旧路径前缀仍由服务端兼容，避免旧书签、旧支付回跳和已经发出的链接立即失效；但后台不再提供新增或编辑路径前缀，只在旧站点检测到已有前缀时显示兼容提示和“清除旧路径”按钮。新站点应只配置 `proxy_hosts`。确认所有链接迁移后，再清除旧前缀。
 
