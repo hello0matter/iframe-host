@@ -927,7 +927,7 @@ function collectCaptchaForm() {
 }
 const PAYMENT_FIELD_DEFAULTS = {
   generic: { order_ref: 'order_ref', amount: 'amount', qr_content: 'qr_content', expires_at: 'expires_at', channel: 'channel', currency: 'currency' },
-  xp_pay: { order_ref: 'out_trade_no', amount: 'pay_amount', qr_content: 'pay_url', expires_at: 'expires_at', channel: 'payment_type', currency: 'currency' },
+  xp_pay: { order_ref: 'out_trade_no', amount: 'pay_amount', qr_content: 'qr_code', expires_at: 'expires_at', channel: 'payment_type', currency: 'currency' },
   vmq: { order_ref: 'orderId', amount: 'reallyPrice', qr_content: 'payUrl', expires_at: 'expiresAt', channel: 'type', currency: 'currency' }
 };
 function loadMonitorForm(config = {}) {

@@ -84,8 +84,12 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites }) {
     const map = site.payment.field_map;
     const pick = key => getPath(response, key) ?? getPath(response, 'data.' + key);
     try {
+      const rawOrder = response.data && typeof response.data === 'object' && !Array.isArray(response.data)
+        ? response.data
+        : response;
       const result = service.createIntent(site.id, {
         adapter: site.payment.adapter,
+        order: rawOrder,
         order_ref: pick(map.order_ref),
         amount: pick(map.amount),
         qr_content: pick(map.qr_content),

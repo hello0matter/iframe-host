@@ -34,7 +34,7 @@ function normalizePaymentConfig(raw) {
   const deviceId = typeof source.device_id === 'string' ? source.device_id.trim() : '';
   if (deviceId && !DEVICE_ID.test(deviceId)) throw new Error('payment: invalid device id');
   const defaults = adapter === 'xp_pay'
-    ? { order_ref: 'out_trade_no', amount: 'pay_amount', qr_content: 'pay_url', expires_at: 'expires_at', channel: 'payment_type', currency: 'currency' }
+    ? { order_ref: 'out_trade_no', amount: 'pay_amount', qr_content: 'qr_code', expires_at: 'expires_at', channel: 'payment_type', currency: 'currency' }
     : adapter === 'vmq'
       ? { order_ref: 'orderId', amount: 'reallyPrice', qr_content: 'payUrl', expires_at: 'expiresAt', channel: 'type', currency: 'currency' }
       : { order_ref: 'order_ref', amount: 'amount', qr_content: 'qr_content', expires_at: 'expires_at', channel: 'channel', currency: 'currency' };
