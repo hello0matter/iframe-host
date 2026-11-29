@@ -143,6 +143,45 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites }) {
     catch (error) { res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message }); }
   });
   router.get('/devices', (req, res) => res.json({ ok: true, data: service.devices() }));
+  router.get('/device/pairing', (req, res) => {
+    const siteId = String(req.query.site_id || '').trim();
+    const site = getSites().find(candidate => candidate.id === siteId);
+    if (!site) return res.status(404).json({ ok: false, message: 'PAYMENT_SITE_NOT_FOUND' });
+    const token = service.tokenForSite(siteId);
+    if (!token) return res.status(409).json({ ok: false, message: 'PAYMENT_DEVICE_TOKEN_NOT_CONFIGURED' });
+    const deviceId = String(req.query.device_id || site.payment?.device_id || 'phone-1').trim();
+    const proto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim() || req.protocol;
+    const host = String(req.get('x-forwarded-host') || '').split(',')[0].trim() || req.get('host');
+    const base = proto + '://' + host;
+    const pairing = 'ihagent://pair?base=' + encodeURIComponent(base) +
+      '&site=' + encodeURIComponent(siteId) +
+      '&device=' + encodeURIComponent(deviceId) +
+      '&token=' + encodeURIComponent(token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, data: { pairing, base_url: base, site_id: siteId, device_id: deviceId, token_env: site.payment?.device_token_env || 'IH_DEVICE_AGENT_TOKEN' } });
+  });
+  router.post('/device/test', (req, res) => {
+    try {
+      const siteId = String(req.body?.site_id || '').trim();
+      const qr = String(req.body?.qr_content || '').trim();
+      if (!qr) return res.status(400).json({ ok: false, message: 'PAYMENT_TEST_QR_REQUIRED' });
+      const created = service.createIntent(siteId, {
+        adapter: 'generic',
+        order_ref: 'TEST-' + Date.now(),
+        amount: '0.01',
+        currency: 'CNY',
+        qr_content: qr,
+        channel: 'test',
+      }, { source: 'admin_test' });
+      const dispatched = service.dispatchIntent(created.intent.id, {
+        execution: 'qr_open_device',
+        device_id: String(req.body?.device_id || '').trim() || undefined,
+      });
+      res.json({ ok: true, data: dispatched });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
+    }
+  });
   app.use(adminBase + '/api/payments', router);
   app.use((error, req, res, next) => {
     if (!req.path.startsWith('/__ih/payment/') && !req.path.startsWith(adminBase + '/api/payments')) return next(error);

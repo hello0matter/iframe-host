@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:background="#F6F7FB">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="IH 支付助手"
+            android:textColor="#111827"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="轮询服务器支付任务，自动打开支付宝付款页。默认只打开，不自动付款。"
+            android:textColor="#6B7280"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="配对串（可选，粘贴后自动填充）"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+        <EditText
+            android:id="@+id/pairingInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="ihagent://pair?base=...&amp;site=...&amp;device=...&amp;token=..."
+            android:inputType="textUri"
+            android:textSize="13sp" />
+        <Button
+            android:id="@+id/applyPairing"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="解析并填充" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="服务器地址"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+        <EditText
+            android:id="@+id/baseUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="https://hacket.top"
+            android:inputType="textUri" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="站点 ID"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+        <EditText
+            android:id="@+id/siteId"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="666ok"
+            android:inputType="text" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="设备 ID"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+        <EditText
+            android:id="@+id/deviceId"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="phone-1"
+            android:inputType="text" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="设备令牌"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+        <EditText
+            android:id="@+id/deviceToken"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="x-ih-device-token"
+            android:inputType="textPassword" />
+
+        <CheckBox
+            android:id="@+id/autoConfirm"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="自动点击“立即付款/确认支付”（需开启无障碍）"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/toggleService"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="启动" />
+
+            <Button
+                android:id="@+id/openAccessibility"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="无障碍设置" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/ignoreBattery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="关闭电池优化（保活）" />
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#FFFFFF"
+            android:padding="12dp"
+            android:text="未启动"
+            android:textColor="#111827"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="运行日志"
+            android:textColor="#374151"
+            android:textSize="13sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="260dp"
+            android:layout_marginTop="6dp"
+            android:background="#111827">
+
+            <TextView
+                android:id="@+id/logView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:padding="10dp"
+                android:text=""
+                android:textColor="#D1D5DB"
+                android:textIsSelectable="true"
+                android:textSize="11sp"
+                android:typeface="monospace" />
+        </ScrollView>
+
+        <Button
+            android:id="@+id/clearLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="清空日志" />
+    </LinearLayout>
+</ScrollView>

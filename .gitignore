@@ -21,3 +21,7 @@ payment-state.json
 payment-state.json.*
 site-monitor-state.json
 site-monitor-state.json.*
+
+android/**/build/
+android/**/.gradle/
+local.properties

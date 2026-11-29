@@ -126,6 +126,14 @@
 <div class="row">
 <label class="field">Device token environment variable<input id="sitePaymentDeviceTokenEnv" value="IH_DEVICE_AGENT_TOKEN"><span class="hint">Enter the variable name only. Set the real token on the server.</span></label>
 </div>
+<div class="row">
+<label class="field">Phone agent pairing<button type="button" class="secondary" id="sitePaymentPairing">Generate pairing string</button><span class="hint">Copy the pairing string into the phone agent. It contains the device token; keep it private.</span></label>
+<label class="field">Pairing string<textarea id="sitePaymentPairingText" readonly placeholder="Save the site, then generate"></textarea></label>
+</div>
+<div class="row">
+<label class="field">Test QR content or pay URL<input id="sitePaymentTestQr" placeholder="alipays://... or https://qr.alipay.com/..."><span class="hint">Creates a 0.01 test task. It does not move money.</span></label>
+<label class="field">Test dispatch<button type="button" class="secondary" id="sitePaymentTestSend">Send test to phone</button></label>
+</div>
 <div class="actions"><button type="button" class="secondary" id="sitePaymentRefresh">Load recent intents</button><span id="sitePaymentStatus" class="status"></span></div>
 <pre id="sitePaymentLast" class="body-preview hidden"></pre>
 </div>
@@ -270,7 +278,7 @@ en: {
 "payment.orderRef":"Order reference field","payment.amount":"Amount field","payment.qr":"QR content or pay URL field","payment.expires":"Expiry field","payment.channel":"Channel field","payment.currency":"Currency field",
 "payment.approval":"Require user approval","payment.approvalYes":"Yes — wait for an administrator","payment.approvalNo":"No — create and queue",
 "payment.autoDispatch":"Dispatch automatically","payment.autoYes":"Yes — queue for the phone agent","payment.deviceId":"Phone agent device ID",
-"payment.deviceTokenEnv":"Device token environment variable","payment.deviceTokenHint":"Enter the variable name only. Set the real token on the server.",
+"payment.deviceTokenEnv":"Device token environment variable","payment.deviceTokenHint":"Enter the variable name only. Set the real token on the server.","payment.pairing":"Phone agent pairing","payment.pairingButton":"Generate pairing string","payment.pairingHint":"Copy the pairing string into the phone agent. It contains the device token; keep it private.","payment.pairingText":"Pairing string","payment.pairingReady":"Pairing string generated.","payment.pairingFailed":"Pairing failed: {message}","payment.testQr":"Test QR content or pay URL","payment.testLabel":"Test dispatch","payment.testButton":"Send test to phone","payment.testHint":"Creates a 0.01 test task. It does not move money.","payment.testNeedQr":"Enter a QR content or pay URL first.","payment.testSent":"Test task queued: {id}",
 "payment.refresh":"Load recent intents","payment.loading":"Loading recent payment tasks…","payment.loaded":"Recent payment tasks loaded.","payment.failed":"Payment request failed: {message}","payment.none":"No payment tasks yet. Turn on the site payment switch and complete one VMQ checkout payment; the signed callback creates a task automatically.","payment.sources":"Source: browser capture / VMQ checkout / VMQ settlement callback. Newest first.",
 "site.legacyPrefixNote":"This site still has a legacy path prefix",
 "site.legacyPrefixNoteTail":"for old links. New sites should use a proxy domain.",
@@ -423,7 +431,7 @@ zh: {
 "payment.orderRef":"订单号字段","payment.amount":"金额字段","payment.qr":"二维码内容或支付链接字段","payment.expires":"过期时间字段","payment.channel":"支付渠道字段","payment.currency":"币种字段",
 "payment.approval":"需要人工确认","payment.approvalYes":"是 — 等管理员确认","payment.approvalNo":"否 — 直接创建并排队",
 "payment.autoDispatch":"自动派发","payment.autoYes":"是 — 排队给手机助手","payment.deviceId":"手机助手设备 ID",
-"payment.deviceTokenEnv":"设备 Token 环境变量","payment.deviceTokenHint":"这里只填变量名，真实 Token 配在服务器上。",
+"payment.deviceTokenEnv":"设备 Token 环境变量","payment.deviceTokenHint":"这里只填变量名，真实 Token 配在服务器上。","payment.pairing":"手机助手配对","payment.pairingButton":"生成配对串","payment.pairingHint":"把配对串复制到手机助手里。它包含设备 Token，请勿外传。","payment.pairingText":"配对串","payment.pairingReady":"配对串已生成。","payment.pairingFailed":"配对失败：{message}","payment.testQr":"测试二维码内容或支付链接","payment.testLabel":"测试派发","payment.testButton":"发送到手机","payment.testHint":"只创建一个 0.01 的测试任务，不会真正扣款。","payment.testNeedQr":"请先填写二维码内容或支付链接。","payment.testSent":"测试任务已排队：{id}",
 "payment.refresh":"读取最近支付任务","payment.loading":"正在读取最近支付任务…","payment.loaded":"最近支付任务已读取。","payment.failed":"支付请求失败：{message}","payment.none":"还没有支付任务。请确认站点支付开关已开启，并完成一次 VMQ 收银台支付；到账回调会自动生成任务。","payment.sources":"来源：浏览器捕获 / VMQ 收银台 / VMQ 到账回调。按时间倒序显示。",
 "site.legacyPrefixNote":"本站在旧链接上仍保留兼容路径前缀",
 "site.legacyPrefixNoteTail":"。新站点请改用代理域名。",
@@ -1050,6 +1058,33 @@ function collectPaymentForm() {
     device_token_env: tokenEnv
   };
 }
+async function generatePaymentPairing() {
+  if (!state.editingSiteId) return status('sitePaymentStatus', t('captcha.saveFirst'));
+  try {
+    const deviceId = $('sitePaymentDeviceId').value.trim();
+    const data = await api('/api/payments/device/pairing?site_id=' + encodeURIComponent(state.editingSiteId) + '&device_id=' + encodeURIComponent(deviceId));
+    $('sitePaymentPairingText').value = data.data?.pairing || data.pairing || '';
+    status('sitePaymentStatus', t('payment.pairingReady'));
+  } catch (error) {
+    status('sitePaymentStatus', t('payment.pairingFailed', { message: error.message }), true);
+  }
+}
+async function sendPaymentTest() {
+  if (!state.editingSiteId) return status('sitePaymentStatus', t('captcha.saveFirst'));
+  const qr = $('sitePaymentTestQr').value.trim();
+  if (!qr) return status('sitePaymentStatus', t('payment.testNeedQr'), true);
+  try {
+    const result = await api('/api/payments/device/test', {
+      method: 'POST',
+      body: JSON.stringify({ site_id: state.editingSiteId, device_id: $('sitePaymentDeviceId').value.trim(), qr_content: qr })
+    });
+    const id = result.data?.id || result.data?.task_id || '';
+    status('sitePaymentStatus', t('payment.testSent', { id }));
+    loadPaymentRecent();
+  } catch (error) {
+    status('sitePaymentStatus', t('payment.pairingFailed', { message: error.message }), true);
+  }
+}
 async function loadPaymentRecent() {
   if (!state.editingSiteId) return status('sitePaymentStatus', t('captcha.saveFirst'));
   status('sitePaymentStatus', t('payment.loading'));
@@ -1176,7 +1211,7 @@ async function showAuditDetail(id){const site=selected();try{const record=(await
 async function deleteAudit(id){const site=selected();if(!confirm(t('confirm.deleteAudit')))return;try{await api(`/api/sites/${encodeURIComponent(site.id)}/audit-logs/${encodeURIComponent(id)}`,{method:'DELETE'});loadAudit()}catch(e){status('auditStatus',e.message,true)}}
 async function clearAudit(){const site=selected();const expected='CLEAR '+site.id;if(prompt(t('confirm.clearAudit',{name:site.name,expected}))!==expected)return;try{const result=await api(`/api/sites/${encodeURIComponent(site.id)}/audit-logs`,{method:'DELETE',body:JSON.stringify({confirm:expected})});status('auditStatus',t('audit.removed',{n:result.removed}));loadAudit()}catch(e){status('auditStatus',e.message,true)}}
 async function login(){try{status('loginStatus','');const data=await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value.trim(),password:$('password').value})});sessionStorage.setItem(TOKEN_KEY,data.token);$('password').value='';$('loginCard').classList.add('hidden');$('app').classList.remove('hidden');await loadSites()}catch(e){status('loginStatus',e.message,true)}}
-$('loginButton').onclick=login;$('password').onkeydown=e=>{if(e.key==='Enter')login()};$('logoutButton').onclick=()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()};$('addSiteButton').onclick=()=>openSite();$('addRuleButton').onclick=()=>addRule();$('siteSave').onclick=saveSite;$('siteCertButton').onclick=issueSiteCertificate;$('captchaStatusButton').onclick=checkCaptchaStatus;$('siteMonitorCheck').onclick=checkMonitorNow;$('siteMonitorTest').onclick=testMonitorNotify;$('sitePaymentRefresh').onclick=loadPaymentRecent;$('sitePaymentAdapter').onchange=applyPaymentAdapterDefaults;$('globalButton').onclick=loadGlobal;$('globalSave').onclick=saveGlobal;$('analyticsRefresh').onclick=loadAnalytics;$('analyticsExport').onclick=exportVisitors;$('auditRefresh').onclick=loadAudit;$('auditFilter').onclick=loadAudit;$('auditClear').onclick=clearAudit;$('analyticsSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAnalytics()};$('auditSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAudit()};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>showModal(b.dataset.close,false));$('helpBack').onclick=()=>{switchTab('sites');if(guideReturnModal){showModal(guideReturnModal,true);guideReturnModal=''}};document.querySelectorAll('[data-guide]').forEach(button=>button.onclick=()=>{guideReturnModal=button.dataset.guide;showModal(guideReturnModal,false);switchTab('help')});$('addResponseRuleButton').onclick=()=>addResponseRule();$('addPaymentPopupRuleButton').onclick=addPaymentPopupRule;$('addVmqCheckoutRuleButton').onclick=addVmqCheckoutRule;$('globalLanguage').onchange=e=>{LANG=e.target.value==='zh'?'zh':'en';localStorage.setItem('proxyAdminLang',LANG);applyLanguage()};applyLanguage();if(token()){ $('loginCard').classList.add('hidden');$('app').classList.remove('hidden');loadSites().catch(()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()})}
+$('loginButton').onclick=login;$('password').onkeydown=e=>{if(e.key==='Enter')login()};$('logoutButton').onclick=()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()};$('addSiteButton').onclick=()=>openSite();$('addRuleButton').onclick=()=>addRule();$('siteSave').onclick=saveSite;$('siteCertButton').onclick=issueSiteCertificate;$('captchaStatusButton').onclick=checkCaptchaStatus;$('siteMonitorCheck').onclick=checkMonitorNow;$('siteMonitorTest').onclick=testMonitorNotify;$('sitePaymentRefresh').onclick=loadPaymentRecent;$('sitePaymentPairing').onclick=generatePaymentPairing;$('sitePaymentTestSend').onclick=sendPaymentTest;$('sitePaymentAdapter').onchange=applyPaymentAdapterDefaults;$('globalButton').onclick=loadGlobal;$('globalSave').onclick=saveGlobal;$('analyticsRefresh').onclick=loadAnalytics;$('analyticsExport').onclick=exportVisitors;$('auditRefresh').onclick=loadAudit;$('auditFilter').onclick=loadAudit;$('auditClear').onclick=clearAudit;$('analyticsSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAnalytics()};$('auditSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAudit()};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>showModal(b.dataset.close,false));$('helpBack').onclick=()=>{switchTab('sites');if(guideReturnModal){showModal(guideReturnModal,true);guideReturnModal=''}};document.querySelectorAll('[data-guide]').forEach(button=>button.onclick=()=>{guideReturnModal=button.dataset.guide;showModal(guideReturnModal,false);switchTab('help')});$('addResponseRuleButton').onclick=()=>addResponseRule();$('addPaymentPopupRuleButton').onclick=addPaymentPopupRule;$('addVmqCheckoutRuleButton').onclick=addVmqCheckoutRule;$('globalLanguage').onchange=e=>{LANG=e.target.value==='zh'?'zh':'en';localStorage.setItem('proxyAdminLang',LANG);applyLanguage()};applyLanguage();if(token()){ $('loginCard').classList.add('hidden');$('app').classList.remove('hidden');loadSites().catch(()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()})}
 </script>
 <script src="/__ih/callback/admin.js"></script>
 </body></html>

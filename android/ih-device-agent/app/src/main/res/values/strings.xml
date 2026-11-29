@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IH 支付助手</string>
+    <string name="accessibility_label">IH 支付助手 · 自动确认</string>
+</resources>

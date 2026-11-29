@@ -19,7 +19,7 @@ FILES = [
     'payment-adapters/index.js', 'payment-adapters/generic.js', 'payment-adapters/xp-pay.js', 'payment-adapters/vmq.js',
     'public/payment-capture.js', 'docs/SITE_MONITOR_AND_PAYMENTS.md',
     'docs/IFRAME_HOST_OPERATIONS.md', 'docs/EXTERNAL_CALLBACKS.md',
-    'docs/PAYMENT_CALLBACK_WORKFLOW_DESIGN.md',
+    'docs/PAYMENT_CALLBACK_WORKFLOW_DESIGN.md', 'docs/ANDROID_DEVICE_AGENT.md',
 ]
 REMOTE = r"""
 import hashlib,json,os,shutil,subprocess,time,urllib.request,urllib.error

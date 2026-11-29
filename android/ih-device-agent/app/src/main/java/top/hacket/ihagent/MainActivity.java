@@ -1,0 +1,162 @@
+package top.hacket.ihagent;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+    private EditText baseUrl;
+    private EditText siteId;
+    private EditText deviceId;
+    private EditText deviceToken;
+    private EditText pairingInput;
+    private CheckBox autoConfirm;
+    private Button toggleService;
+    private TextView status;
+    private TextView logView;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private final Runnable refresh = new Runnable() {
+        @Override
+        public void run() {
+            status.setText(AgentService.lastStatus
+                    + "\n无障碍自动确认: " + (isAccessibilityEnabled() ? "已开启" : "未开启")
+                    + "\n设备: " + Build.MANUFACTURER + " " + Build.MODEL);
+            logView.setText(AgentLog.dump());
+            toggleService.setText(AgentService.running ? "停止" : "启动");
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        baseUrl = findViewById(R.id.baseUrl);
+        siteId = findViewById(R.id.siteId);
+        deviceId = findViewById(R.id.deviceId);
+        deviceToken = findViewById(R.id.deviceToken);
+        pairingInput = findViewById(R.id.pairingInput);
+        autoConfirm = findViewById(R.id.autoConfirm);
+        toggleService = findViewById(R.id.toggleService);
+        status = findViewById(R.id.status);
+        logView = findViewById(R.id.logView);
+
+        AgentConfig config = AgentConfig.load(this);
+        baseUrl.setText(config.baseUrl);
+        siteId.setText(config.siteId);
+        deviceId.setText(config.deviceId);
+        deviceToken.setText(config.token);
+        autoConfirm.setChecked(config.autoConfirm);
+
+        findViewById(R.id.applyPairing).setOnClickListener(view -> applyPairing());
+        toggleService.setOnClickListener(view -> toggle());
+        findViewById(R.id.openAccessibility).setOnClickListener(view ->
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        findViewById(R.id.ignoreBattery).setOnClickListener(view -> requestIgnoreBattery());
+        findViewById(R.id.clearLog).setOnClickListener(view -> {
+            AgentLog.clear();
+            logView.setText("");
+        });
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 10);
+        }
+    }
+
+    private void applyPairing() {
+        AgentConfig config = AgentConfig.parsePairing(pairingInput.getText().toString());
+        if (config == null) {
+            toast("配对串无效");
+            return;
+        }
+        baseUrl.setText(config.baseUrl);
+        siteId.setText(config.siteId);
+        deviceId.setText(config.deviceId);
+        deviceToken.setText(config.token);
+        autoConfirm.setChecked(config.autoConfirm);
+        toast("已填充，点启动");
+    }
+
+    private void toggle() {
+        if (AgentService.running) {
+            AgentService.stop(this);
+            toast("正在停止");
+            return;
+        }
+        AgentConfig config = collect();
+        if (!config.isComplete()) {
+            toast("请先填写服务器、站点、设备 ID 和令牌");
+            return;
+        }
+        config.save(this);
+        AgentService.start(this);
+        toast("已启动");
+    }
+
+    private AgentConfig collect() {
+        AgentConfig config = new AgentConfig();
+        config.baseUrl = baseUrl.getText().toString().trim();
+        config.siteId = siteId.getText().toString().trim();
+        config.deviceId = deviceId.getText().toString().trim();
+        config.token = deviceToken.getText().toString().trim();
+        config.autoConfirm = autoConfirm.isChecked();
+        config.save(this);
+        return config;
+    }
+
+    private void requestIgnoreBattery() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        PowerManager manager = (PowerManager) getSystemService(POWER_SERVICE);
+        if (manager != null && manager.isIgnoringBatteryOptimizations(getPackageName())) {
+            toast("已经忽略电池优化");
+            return;
+        }
+        Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + getPackageName()));
+        try {
+            startActivity(intent);
+        } catch (Exception error) {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        }
+    }
+
+    private boolean isAccessibilityEnabled() {
+        String enabled = Settings.Secure.getString(getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (TextUtils.isEmpty(enabled)) return false;
+        return enabled.contains(getPackageName() + "/" + AutoConfirmService.class.getName());
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(refresh);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(refresh);
+    }
+}
