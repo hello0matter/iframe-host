@@ -464,6 +464,91 @@ function createOriginRechargeService(options = {}) {
     write();
     return clone(job);
   }
+  function originStatusUrl(config, job) {
+    if (!config || !job || !job.origin_order_id) return "";
+    const template = String(config.status_url || "").trim();
+    if (template) {
+      return template
+        .replace(/\{\{order_id\}\}/g, encodeURIComponent(job.origin_order_id))
+        .replace(/\{\{order_ref\}\}/g, encodeURIComponent(job.origin_order_ref || ""));
+    }
+    return String(config.url || "").replace(/\/+$/, "") + "/" + encodeURIComponent(job.origin_order_id);
+  }
+
+  /**
+   * Ask the original site for the real state of one recharge order. The origin
+   * never notifies us, so without this check a paid order stays "expired" in our
+   * own state file.
+   */
+  async function verifyOrigin(jobId) {
+    load();
+    const job = findJob(jobId);
+    if (!job) throw new OriginRechargeError("ORIGIN_RECHARGE_NOT_FOUND", "Origin recharge job not found", 404);
+    if (!job.origin_order_id) throw new OriginRechargeError("ORIGIN_ORDER_MISSING", "This job has no origin order id yet", 409);
+    const site = siteById(job.site_id);
+    const config = configFor(site);
+    if (!config || !config.enabled) throw new OriginRechargeError("ORIGIN_RECHARGE_DISABLED", "Original-site recharge is disabled", 409);
+    const url = originStatusUrl(config, job);
+    let token = tokenFor(site.id);
+    if (!token) throw new OriginRechargeError("ORIGIN_TOKEN_MISSING", "Origin access token is not configured", 409);
+    let response = await request(url, { method: "GET", headers: authHeaders(token, config) }, config.timeout_ms);
+    if (response.status === 401) {
+      token = await refreshAccessToken(site, config);
+      response = await request(url, { method: "GET", headers: authHeaders(token, config) }, config.timeout_ms);
+    }
+    if (!response.ok || !response.json) {
+      throw new OriginRechargeError("ORIGIN_STATUS_FAILED", "Origin order status failed HTTP " + response.status, 502);
+    }
+    const root = responseRoot(response.json);
+    const status = String(root.status || "").toUpperCase().slice(0, 40);
+    const previous = job.origin_status || "";
+    job.origin_status = status;
+    job.origin_status_at = nowIso(now);
+    if (root.paid_at) job.origin_paid_at = String(root.paid_at).slice(0, 40);
+    if (root.completed_at) job.origin_completed_at = String(root.completed_at).slice(0, 40);
+    const originAmount = Number(root.amount);
+    if (Number.isFinite(originAmount) && originAmount > 0) job.origin_paid_amount = originAmount.toFixed(2);
+    if (status === "COMPLETED" && previous !== "COMPLETED") {
+      event(job, "origin_completed", {
+        origin_order_id: job.origin_order_id,
+        paid_at: job.origin_paid_at || "",
+        amount: job.origin_paid_amount || "",
+      });
+    }
+    write();
+    if (status === "COMPLETED" && job.intent_id) {
+      try {
+        paymentService.reconcileIntent(job.intent_id, {
+          order_ref: job.origin_order_ref || "",
+          amount: job.origin_paid_amount || job.pay_amount || job.paid_amount || job.amount,
+          source: "origin_verify",
+          evidence: "origin order " + job.origin_order_id + " " + status,
+        });
+      } catch (error) {
+        event(job, "origin_reconcile_failed", { message: sanitizeError(error) });
+        write();
+      }
+    }
+    return clone(job);
+  }
+
+  /** Poll a few recent orders so a paid recharge never stays mislabelled. */
+  async function syncStatuses(limit = 3) {
+    load();
+    const cutoff = now() - 6 * 60 * 60 * 1000;
+    const targets = state.jobs
+      .filter(job => job.origin_order_id)
+      .filter(job => !["COMPLETED", "EXPIRED", "CLOSED", "REFUNDED"].includes(job.origin_status || ""))
+      .filter(job => parseTimestamp(job.created_at) >= cutoff)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, Math.max(1, Math.min(Number(limit) || 3, 10)));
+    let checked = 0;
+    for (const job of targets) {
+      try { await verifyOrigin(job.id); checked += 1; } catch (error) { /* origin offline is not fatal */ }
+    }
+    return checked;
+  }
+
   function enqueue(input = {}) {
     load();
     const siteId = String(input.site_id || input.siteId || '').trim();
@@ -749,13 +834,14 @@ function createOriginRechargeService(options = {}) {
     if (timer) return;
     const tick = () => processPending(2)
       .then(() => recoverDue(2))
+      .then(() => syncStatuses(3))
       .catch(error => logger('origin recharge recovery: ' + sanitizeError(error)));
     timer = setInterval(tick, 15000);
     timer.unref?.();
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { enqueue, process: processJob, processPending, retry, recoverDue, list, status, tokenForSite: tokenFor, start, stop };
+  return { enqueue, process: processJob, processPending, retry, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
 }
 
 module.exports = { OriginRechargeError, createOriginRechargeService };

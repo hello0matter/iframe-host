@@ -362,6 +362,35 @@ function createPaymentService(options = {}) {
     write();
     return clone(intent);
   }
+  /**
+   * Record a settlement discovered outside the normal notification path, for
+   * example when the original site reports its recharge order as COMPLETED.
+   * The origin amount is authoritative for that flow, so the local amount is
+   * recorded as evidence instead of being compared with the requested amount.
+   */
+  function reconcileIntent(id, payload = {}) {
+    load();
+    const intent = findIntent(id);
+    if (["fulfilled", "cancelled"].includes(intent.status)) return clone(intent);
+    const orderRef = String(payload.order_ref || intent.order_ref || "").trim();
+    const amount = Number(payload.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new PaymentError("PAYMENT_SETTLEMENT_AMOUNT_REQUIRED", 409);
+    }
+    intent.status = "settled";
+    intent.settled_at = intent.settled_at || nowIso(now);
+    intent.paid_amount = amount.toFixed(2);
+    intent.settlement = {
+      order_ref: orderRef,
+      amount: amount.toFixed(2),
+      source: String(payload.source || "origin_verify").slice(0, 80),
+      evidence: String(payload.evidence || "").slice(0, 2000),
+    };
+    event(intent, "settled", { order_ref: orderRef, amount: amount.toFixed(2), source: intent.settlement.source });
+    write();
+    return clone(intent);
+  }
+
   function fulfillIntent(id, payload = {}) {
     load();
     const intent = findIntent(id);
@@ -571,6 +600,7 @@ function createPaymentService(options = {}) {
     getTask: id => { load(); const task = state.tasks.find(row => row.id === id); return task ? clone(task) : null; },
     dispatchIntent: (id, options) => { load(); return dispatchIntent(findIntent(id), options); },
     settleIntent,
+    reconcileIntent,
     recordVmqPayment,
     fulfillIntent,
     cancelIntent,

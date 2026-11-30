@@ -193,9 +193,25 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
       res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
     }
   });
-  router.get('/recharge', (req, res) => {
+  router.get('/recharge', async (req, res) => {
     if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    if (req.query.refresh === '1' && typeof originRecharge.syncStatuses === 'function') {
+      try { await originRecharge.syncStatuses(5); } catch (error) { /* listing must still work offline */ }
+    }
     res.json({ ok: true, data: originRecharge.list(String(req.query.site_id || '').trim(), req.query.limit) });
+  });
+
+  router.post('/recharge/:id/verify', async (req, res) => {
+    if (!originRecharge || typeof originRecharge.verifyOrigin !== 'function') {
+      return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    }
+    try {
+      const job = await originRecharge.verifyOrigin(req.params.id);
+      res.json({ ok: true, data: job });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : (error.status || 400))
+        .json({ ok: false, message: error.code || error.message });
+    }
   });
   router.get('/recharge/status', (req, res) => {
     if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
