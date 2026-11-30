@@ -137,8 +137,9 @@ APK 属于构建产物，不入库。
 
 ### 后续维护
 
-- Docker 仍未配置日志轮转，日志会继续增长。建议加 `/etc/docker/daemon.json`：
-  `{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}`，然后重启 Docker（会短暂影响容器）。
+- Docker 日志轮转已配置（2026-11-30）：`/etc/docker/daemon.json` 为 `max-size 10m / max-file 3`。
+  ai-gateway 的 new-api、cli-proxy-api、postgres、redis 已重建生效；sub2api 用自己的 `20m x 3`；
+  vmq-postgres 未重建，保持默认（日志很小）。以后新建的容器会自动继承 10m x 3。
 - 每次发布 WAR 前先看 `df -h /`，低于 500M 就先清理。
 - `journalctl --vacuum-size=50M` 可以随时执行，只删旧日志。
 
