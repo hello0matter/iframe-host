@@ -170,6 +170,24 @@ journalctl -u vmq -n 100 --no-pager
 tail -n 100 /var/log/nginx/error.log
 ```
 
+### 证书队列卡住 / start-limit-hit
+
+后台「一键签发证书」走队列，不直接执行 certbot：
+
+- 请求：`/var/lib/iframe-host/cert-requests/*.req`
+- 回执：同目录 `*.res`（Node 轮询后删除）
+- 触发：`iframe-host-cert.path`（只监视 `*.req`，不会被回执文件重复触发）
+- 日志：`/var/log/iframe-host-cert.log`
+
+如果 `systemctl status iframe-host-cert` 显示 `start-limit-hit`：
+
+```bash
+systemctl reset-failed iframe-host-cert.service
+systemctl restart iframe-host-cert.path
+```
+
+worker 会自动清理 1 天前的 `*.res`，并删除格式不合法的 `*.req`，正常情况不需要手工清目录。
+
 ## 7. 回滚
 
 - Node：部署脚本会在服务器保留上一版 `server.js` 备份；恢复后 `systemctl restart iframe-host`。
