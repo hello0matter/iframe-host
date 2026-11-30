@@ -36,3 +36,6 @@ data/
 logs/
 *.log
 
+# Local-only test environment and build artifacts
+.local/
+artifacts/

@@ -66,6 +66,15 @@ cd vmq-suite/apps/vmq-web && pnpm install && NEXT_OUTPUT=export pnpm build
 
 Android 构建前需要本机 Android SDK；`local.properties` 不提交。
 
+需要明文 HTTP 测试版时构建 httpTest 变体（包名后缀 .httptest）：
+
+```bash
+cd vmq-suite/apps/vmq-android
+./gradlew assembleHttpTest
+```
+
+本机测试配置、APK 等产物放在 vmq-suite/.local/、vmq-suite/artifacts/，均不提交。
+
 ## 生产要点
 
 - Node: `127.0.0.1:3030`，目录 `/opt/iframe-host`

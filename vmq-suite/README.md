@@ -94,9 +94,12 @@ Android 端需要 JDK 17 和 Android SDK 35：
 cd apps/vmq-android
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug
+./gradlew assembleHttpTest
 ```
 
 Windows 使用 `gradlew.bat`。调试 APK 位于 `apps/vmq-android/app/build/outputs/apk/debug/`。
+
+assembleHttpTest 构建明文 HTTP 测试版，applicationId 后缀为 .httptest。
 
 仓库不提供发布签名。发布 APK 前，请在本机或 CI 的安全存储中配置自己的 release keystore，禁止将私钥提交到 Git。
 
