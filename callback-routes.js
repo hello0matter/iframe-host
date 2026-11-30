@@ -65,7 +65,7 @@ async function createVmqCheckout(body, service, options = {}) {
         adapter: 'vmq',
         order_ref: pay_id,
         amount: Number(order.reallyPrice).toFixed(2),
-        channel: type === '2' ? 'wxpay' : 'alipay',
+        channel: type === '1' ? 'wxpay' : 'alipay',
         currency: 'CNY',
         metadata: { pay_id: pay_id, order_id: order.orderId, checkout_only: true },
       }, { source: 'vmq_checkout', defer: true });

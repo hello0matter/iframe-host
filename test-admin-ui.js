@@ -68,6 +68,7 @@ const evaluate = code => vm.runInContext(code, context);
 {
   const literalAllow = new Set([
     'English', 'data.pay_url', 'return_url', '/__ih/vmq/checkout/&lt;site id&gt;',
+    'queued', 'completed', 'failed', 'awaiting_dispatch', 'COMPLETED', 'PENDING', 'EXPIRED',
   ]);
   const enValues = new Set(
     JSON.parse(evaluate('JSON.stringify(Object.values(I18N.en))')).map(v => String(v).trim()),

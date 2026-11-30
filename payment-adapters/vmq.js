@@ -9,7 +9,7 @@ function normalizeVmq(input, site) {
     order_ref: source.order_ref || order.orderId || order.order_id || order.payId || order.pay_id || '',
     amount: source.amount ?? order.reallyPrice ?? order.price ?? order.amount,
     currency: source.currency || order.currency || 'CNY',
-    channel: source.channel || (order.type === '2' || order.type === 2 ? 'wxpay' : order.channel || 'alipay'),
+    channel: source.channel || (order.type === '1' || order.type === 1 ? 'wxpay' : order.channel || 'alipay'),
     qr_content: qrContent,
     qr_image_url: source.qr_image_url || order.qrImageUrl || order.qr_image_url || '',
     pay_url: payUrl,

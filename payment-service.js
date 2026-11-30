@@ -486,7 +486,7 @@ function createPaymentService(options = {}) {
       adapter: 'vmq',
       order_ref: payId,
       amount,
-      channel: source.type === '2' || source.type === 2 ? 'wxpay' : 'alipay',
+      channel: source.type === '1' || source.type === 1 ? 'wxpay' : 'alipay',
       currency: 'CNY',
       metadata: {
         pay_id: payId,

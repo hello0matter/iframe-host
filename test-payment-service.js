@@ -131,7 +131,9 @@ async function main() {
   assert.equal(vmqPaid.intent.paid_amount_source, 'reallyPrice');
   assert.equal(vmqPaid.intent.settlement.paid_amount, '4.20');
   assert.equal(vmqPaid.intent.settlement.amount, '4.20');
-  assert.equal(vmqPaid.intent.channel, 'wxpay');
+  assert.equal(vmqPaid.intent.channel, 'alipay');
+  const vmqWechat = service.recordVmqPayment('s1', { payId: 'V-4', reallyPrice: '5.00', type: '1', eventId: 'payment-vmq-4', timestamp: String(time) }, { source: 'vmq_callback', job_id: 'job-4' });
+  assert.equal(vmqWechat.intent.channel, 'wxpay');
   assert.equal(vmqPaid.intent.source, 'vmq_callback');
   assert.equal(vmqPaid.intent.created_at, new Date(time).toISOString());
   assert.equal(vmqPaid.intent.settled_at, new Date(time).toISOString());
