@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+> 第一次部署或清理服务器前，先看 [`DEPLOY.md`](DEPLOY.md)；里面写了生产目录、不能删的东西、发布流程和当前磁盘占用。
+
 ```powershell
 # 1. 安装依赖
 npm install
@@ -40,6 +42,7 @@ python ops\deploy\deploy-yudao-admin.py
 | `public/admin.html` | 管理后台 |
 | `config.example.json` | 多站点配置示例 |
 | `test-multisite-integration.js` | 多站点/审计/分析集成测试 |
+| `DEPLOY.md` | 根目录部署/运维速查：拓扑、发布步骤、禁止操作、磁盘清理清单 |
 | `ops/` | 诊断、部署、验证脚本 |
 | `docs/IFRAME_HOST_OPERATIONS.md` | 生产架构与运维说明 |
 | `docs/SITE_MONITOR_AND_PAYMENTS.md` | 原站监控与支付捕获说明 |

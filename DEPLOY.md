@@ -1,0 +1,171 @@
+# 部署与服务器运维速查
+
+> 根目录一页速查。功能说明见 `docs/`，完整运维手册见 `docs/IFRAME_HOST_OPERATIONS.md`。
+> 最近核对：2026-11-30。
+
+## 1. 生产拓扑（38.55.194.201）
+
+| 组件 | 位置 | 说明 |
+| --- | --- | --- |
+| Nginx | 80 / 443 | 公网入口、TLS、路由 |
+| Node 多站点代理 | `127.0.0.1:3030` | `/opt/iframe-host/server.js`，systemd `iframe-host` |
+| VMQ Java API | `127.0.0.1:50126` | `vmq-runtime/api/vmq.war`，systemd `vmq` |
+| VMQ 管理后台 | `https://hacket.top/vmq/` | 静态文件 `vmq-runtime/web/` |
+| 管理后台 | `https://hacket.top/internal-content-admin/` | 反代到 Node `/admin/` |
+| PostgreSQL | Docker `vmq-postgres` | 数据卷 `vmq-postgres-data` |
+| 数据库/缓存 | MariaDB `127.0.0.1:3306`、Redis `127.0.0.1:6379` | 其他历史服务在用 |
+
+域名：`hacket.top`、`www.hacket.top`、`666.hacket.top`、`*.hacket.top`。
+证书：`/etc/letsencrypt/live/hacket.top-0002/`（含泛域名，certbot 自动续期）。
+
+## 2. 日常部署
+
+所有命令在仓库根目录执行。
+
+### 2.1 只改 Node / 管理后台（最常用）
+
+```powershell
+npm run check
+node test-multisite-integration.js
+python ops\deploy\deploy-callbacks.py
+```
+
+脚本会上传 `server.js`、`public/`、`ops/` 等文件，重启 `iframe-host`，并做分阶段校验。
+如果上游不可达要更新兜底缓存，先执行 `npm run refresh-fallback-cache`，脚本会自动带上 `.cache/fallback-cache.json`。
+
+### 2.2 VMQ API（WAR）
+
+```bash
+cd vmq-suite/apps/vmq-api
+mvn -DskipTests package
+```
+
+把产物放到服务器 `/opt/iframe-host/vmq-runtime/api/vmq.war`，然后：
+
+```bash
+systemctl restart vmq
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:50126/admin/getAppConfig
+```
+
+### 2.3 VMQ 管理后台（静态）
+
+```bash
+cd vmq-suite/apps/vmq-web
+NEXT_OUTPUT=export pnpm build
+```
+
+导出结果同步到 `/opt/iframe-host/vmq-runtime/web/`，不需要重启 Java；刷新浏览器即可。
+
+### 2.4 手机端 APK
+
+```bash
+cd vmq-suite/apps/vmq-android
+./gradlew assembleHttpTest    # 明文 HTTP 测试版，包名后缀 .httptest
+./gradlew assembleRelease
+```
+
+APK 属于构建产物，不入库。
+
+## 3. 服务器目录
+
+```text
+/opt/iframe-host/
+├── server.js               Node 主程序
+├── public/                 管理后台静态文件
+├── node_modules/
+├── docs/                   说明文档
+├── ops/                    运维脚本
+└── vmq-runtime/            VMQ 运行数据（不是源码，不能删）
+    ├── web/                VMQ 管理后台静态文件（nginx root）
+    ├── api/                vmq.war、static、pay.html、CSV、备份
+    └── backups/            迁移时的配置备份
+```
+
+系统配置仍在 `/etc`，不要搬进项目目录：
+
+- `/etc/nginx/sites-available/iframe-host.conf`
+- `/etc/nginx/sites-available/iframe-host-hosts.conf`
+- `/etc/systemd/system/iframe-host.service`
+- `/etc/systemd/system/vmq.service` + `vmq.service.d/50-runtime-path.conf`
+- `/etc/letsencrypt/`
+- `/etc/iframe-host/secrets/`、`/etc/vmq/vmq.env`
+
+## 4. 绝对不能做的操作
+
+1. **不要** 对 `/opt/iframe-host` 执行 `rsync --delete`、`git clean -fdx` 或整目录替换：
+   会删掉 `vmq-runtime/`（VMQ 后台、WAR、二维码、设置、备份）。
+2. **不要** 删除 Docker 卷 `vmq-postgres-data`、`ai-gateway_pg_data`，除非确认数据库不要了。
+3. **不要** 删除 `/etc/nginx`、`/etc/letsencrypt`、`/etc/vmq`、`/etc/iframe-host`。
+4. **不要** 在服务器上使用工作站代理 `127.0.0.1:7891`；服务器直连外网。
+5. 不要提交 `ops/.env`、`config.json`、`config.production.json`、任何密钥或 token。
+6. 生产环境不要停 `iframe-host`、`nginx`、`ssh`、`vmq`、`mariadb`、`redis-server`、`docker`，除非明确要维护。
+
+## 5. 磁盘现状（2026-11-30 盘点）
+
+根分区 9.7G，已用 9.1G，剩余约 138M（99%）。这是目前最大的风险，部署新 WAR 前必须先腾空间。
+
+| 位置 | 大小 | 是什么 | 处理建议 |
+| --- | --- | --- | --- |
+| `/swapfile` | 2.0G | 1G 内存机器的交换文件，当前已用 826M | 不要动 |
+| `/var/lib/containerd` | 1.4G | Docker 镜像层，5 个镜像全部在用 | 不要动 |
+| `/var/lib/docker/rootfs` | 1.2G | 镜像层的挂载视图，和 containerd 重复计数 | 不是额外占用 |
+| `/usr/local/collaborator` | 803M | Burp Collaborator（jar 650M + nohup.out 160M + run.log 28M），当前没有进程 | 日志可清约 188M；不用可整目录删 |
+| `/root/iframe-host-backups` | 328M | 11 月 18 日前后改后台时的旧备份 | 确认后可删 |
+| `/var/lib/mysql` | 275M | MariaDB 数据（若依 yudao 相关，服务已停） | 确认不用后可清 |
+| `/var/lib/docker/containers` | 240M | 容器日志：postgres 128M、new-api 57M、sub2api 15M | 可安全截断约 210M |
+| `/var/log` | 217M | journal 175M、letsencrypt 31M、nginx 6.6M | journal 压到 50M 省约 125M |
+| `/opt/iframe-host` | 194M | 生产程序；其中 `vmq-runtime` 177M | 两个旧 WAR 各 54M，可删约 108M |
+| `/var/lib/apt/lists` | 164M | apt 索引缓存 | `apt clean` 可省约 160M |
+| `/root/cpaproxy` | 162M | paykit / sub2api 旧目录，服务已停 | 确认后可删 |
+| `/opt/yudao` | 159M | 若依 jar，服务已停 | 确认后可删 |
+| `/var/cache/apt` | 93M | 安装包缓存 | `apt clean` 一并清理 |
+| `/opt/ai-gateway` | 88M | new-api / cli-proxy-api 正在运行 | 不要动 |
+| `/opt/jinrong` | 82M | 金融面板，服务已停 | 确认后可删 |
+| `/opt/yudao-admin-vue` | 55M | 管理前端构建产物 | 和 yudao 一起决定 |
+| `/opt/card_server` | 26M | 卡密服务，服务已停 | 确认后可删 |
+
+低风险可回收合计约 1.1G（apt + journal + 容器日志 + collaborator 日志 + 旧 WAR + 旧备份），足够恢复到约 12% 空闲。
+涉及业务数据的目录（MariaDB、cpaproxy、yudao、jinrong、card_server）必须人工确认后再删。
+
+## 6. 常用排查
+
+```bash
+# 服务状态
+systemctl status iframe-host vmq nginx --no-pager
+
+# Node 是否在听
+ss -ltnp | grep 3030
+
+# 本机绕过 DNS 验证站点
+curl -H 'Host: 666.hacket.top' http://127.0.0.1:3030/login
+
+# 公网验证
+curl -I https://666.hacket.top/login
+
+# Nginx 配置
+nginx -t
+
+# VMQ API 鉴权检查（未登录应为 401）
+curl -s -o /dev/null -w '%{http_code}\n' https://hacket.top/vmq-api/admin/getAppConfig
+
+# 最近日志
+journalctl -u iframe-host -n 100 --no-pager
+journalctl -u vmq -n 100 --no-pager
+tail -n 100 /var/log/nginx/error.log
+```
+
+## 7. 回滚
+
+- Node：部署脚本会在服务器保留上一版 `server.js` 备份；恢复后 `systemctl restart iframe-host`。
+- VMQ：`vmq-runtime/api/` 下保留 `vmq.war.pre-windowfix`、`vmq.war.rollback-*`；复制回 `vmq.war` 后 `systemctl restart vmq`。
+- Nginx / systemd：迁移备份在 `/opt/iframe-host/vmq-runtime/backups/`，改动前先 `cp` 一份带时间戳的副本。
+- 数据库：不要用回滚脚本覆盖线上库；先 `pg_dump` / `mysqldump` 再操作。
+
+## 8. 发布检查清单
+
+1. `npm run check` 通过。
+2. 相关测试通过（至少 `node test-multisite-integration.js`）。
+3. 确认本次没有把 `vmq-runtime/`、`.env`、密钥、APK 加进提交。
+4. 部署后验证：后台能登录、`/vmq/` 200、`/vmq-api/...` 401、目标站点域名能打开。
+5. 看一遍 `journalctl -u iframe-host -n 50` 和 `nginx -t`。
+6. 磁盘剩余低于 500M 时先清理，再发布。
