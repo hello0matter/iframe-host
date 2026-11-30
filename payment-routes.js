@@ -222,7 +222,7 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
   router.post('/recharge/:id/retry', async (req, res) => {
     if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
     try {
-      const job = originRecharge.retry(req.params.id);
+      const job = originRecharge.retry(req.params.id, { fresh: req.body?.fresh === true });
       const processed = await originRecharge.process(job.id);
       res.json({ ok: true, data: processed });
     } catch (error) {

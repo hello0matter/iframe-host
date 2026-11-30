@@ -435,9 +435,31 @@ function createOriginRechargeService(options = {}) {
     if (count) write();
     return count;
   }
-  function retry(jobId) {
+  function retry(jobId, options = {}) {
     load();
     const job = findJob(jobId);
+    if (options.fresh === true) {
+      if (job.status !== 'failed') throw new OriginRechargeError('ORIGIN_RECHARGE_NOT_RETRYABLE', 'Only failed jobs can request a new origin order', 409);
+      if (job.intent_id || job.task_id || job.qr_content || job.qr_image_data) {
+        throw new OriginRechargeError('ORIGIN_RECHARGE_FRESH_NOT_SAFE', 'A new origin order is not allowed after a QR or phone task exists', 409);
+      }
+      delete job.origin_order_ref;
+      delete job.origin_order_id;
+      delete job.pay_url;
+      delete job.qr_content;
+      delete job.qr_image_data;
+      delete job.qr_image_url;
+      delete job.xpay_order_id;
+      delete job.expires_at;
+      delete job.pay_amount;
+      delete job.intent_id;
+      delete job.task_id;
+      job.status = 'queued';
+      job.error = '';
+      event(job, 'fresh_order_requested');
+      write();
+      return clone(job);
+    }
     if (!['failed', 'awaiting_dispatch'].includes(job.status)) throw new OriginRechargeError('ORIGIN_RECHARGE_NOT_RETRYABLE', 'Only failed or awaiting-dispatch jobs can be retried', 409);
     job.status = 'queued';
     job.error = '';

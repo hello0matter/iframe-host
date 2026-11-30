@@ -178,6 +178,12 @@ async function main() {
   assert.equal(rejected.status, 'failed');
   assert.match(rejected.error, /商户余额不足|Origin pay page rejected/);
   payPageError = false;
+  const beforeFresh = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  origin.retry(rejectedQueued.job.id, { fresh: true });
+  const freshCompleted = await origin.process(rejectedQueued.job.id);
+  assert.equal(freshCompleted.status, 'completed');
+  assert.notEqual(freshCompleted.origin_order_ref, rejected.origin_order_ref);
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, beforeFresh + 1);
 
   const noTokenSite = { ...site, payment: normalizePaymentConfig({ ...site.payment, recharge: { ...site.payment.recharge, token_env: 'MISSING_TOKEN' } }) };
   const noTokenPayment = createPaymentService({ stateFile: path.join(tmp, 'no-token-payment.json'), getSites: () => [noTokenSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
