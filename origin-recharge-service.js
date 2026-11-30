@@ -48,6 +48,12 @@ function sanitizeError(error) {
   const text = String(error && error.message ? error.message : error || 'origin recharge failed');
   return text.replace(/(?:Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]').slice(0, 800);
 }
+function payPageRejection(page) {
+  const text = String(page && page.text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const known = text.match(/(?:商户余额不足|商户不存在|订单不存在|订单已失效|订单失效|未找到订单|请联系商户|支付通道|通道维护|系统维护)[^。！!\n]{0,160}/);
+  return known ? known[0].slice(0, 240) : '';
+}
 
 function createOriginRechargeService(options = {}) {
   const stateFile = path.resolve(options.stateFile || path.join(process.cwd(), 'origin-recharge-state.json'));
@@ -130,7 +136,14 @@ function createOriginRechargeService(options = {}) {
     if (text.length > 1024 * 1024) throw new OriginRechargeError('ORIGIN_RESPONSE_TOO_LARGE');
     let json = null;
     try { json = JSON.parse(text); } catch {}
-    return { status: response.status, ok: response.ok, url: response.url, text, json };
+    return {
+      status: response.status,
+      ok: response.ok,
+      url: response.url,
+      text,
+      json,
+      contentType: response.headers && response.headers.get ? response.headers.get('content-type') || '' : '',
+    };
   }
   async function refreshAccessToken(site, config) {
     if (!config.refresh_url) throw new OriginRechargeError('ORIGIN_REFRESH_URL_MISSING', 'Origin refresh URL is not configured', 409);
@@ -273,8 +286,13 @@ function createOriginRechargeService(options = {}) {
       if (!payUrl) throw new OriginRechargeError('ORIGIN_QR_MISSING', 'Origin order has no QR code and no pay URL', 502);
       const page = await request(payUrl, { method: 'GET', headers: browserHeaders({ Accept: 'text/html,application/xhtml+xml' }) }, config.timeout_ms);
       if (!page.ok) throw new OriginRechargeError('ORIGIN_PAY_PAGE_HTTP_' + page.status, 'Origin pay page HTTP ' + page.status, 502);
+      const rejection = payPageRejection(page);
+      if (rejection) throw new OriginRechargeError('ORIGIN_PAY_PAGE_REJECTED', 'Origin pay page rejected the order: ' + rejection, 502);
       let match = null;
       try { match = page.url.match(new RegExp(config.qr_api_order_id_regex)); } catch {}
+      if (!match) {
+        try { match = String(page.text || '').match(new RegExp(config.qr_api_order_id_regex)); } catch {}
+      }
       xpayOrderId = String(match && match[1] ? match[1] : '').trim();
       if (!xpayOrderId) throw new OriginRechargeError('ORIGIN_PAY_ORDER_ID_MISSING', 'Cannot find the cashier order ID from the pay page URL', 502);
       if (!config.qr_api_url) throw new OriginRechargeError('ORIGIN_QR_API_URL_MISSING', 'QR API URL is not configured', 409);

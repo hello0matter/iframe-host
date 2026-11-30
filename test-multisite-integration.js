@@ -145,7 +145,7 @@ async function main() {
   for (const file of ['callback-admin.js','callback-browser.html']) fs.copyFileSync(path.join(ROOT,'public',file),path.join(adminPath,file));
   fs.copyFileSync(path.join(ROOT, 'captcha-service.js'), path.join(tmp, 'captcha-service.js'));
   fs.copyFileSync(path.join(ROOT, 'public', 'captcha-client.js'), path.join(adminPath, 'captcha-client.js'));
-  for (const file of ['site-monitor.js', 'payment-service.js', 'payment-routes.js']) fs.copyFileSync(path.join(ROOT, file), path.join(tmp, file));
+  for (const file of ['site-monitor.js', 'payment-service.js', 'payment-routes.js', 'origin-recharge-service.js', 'cert-issue.js']) fs.copyFileSync(path.join(ROOT, file), path.join(tmp, file));
   fs.mkdirSync(path.join(tmp, 'payment-adapters'), { recursive: true });
   for (const file of ['index.js', 'generic.js', 'xp-pay.js', 'vmq.js']) fs.copyFileSync(path.join(ROOT, 'payment-adapters', file), path.join(tmp, 'payment-adapters', file));
   fs.copyFileSync(path.join(ROOT, 'public', 'payment-capture.js'), path.join(adminPath, 'payment-capture.js'));

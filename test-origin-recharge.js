@@ -10,6 +10,7 @@ const calls = [];
 let orderAmount = 2.02;
 let orderSeq = 0;
 let qrFailures = 0;
+let payPageError = false;
 
 function response(body, url = 'https://example.test/', status = 200) {
   return {
@@ -37,6 +38,7 @@ const fetchImpl = async (url, options = {}) => {
     });
   }
   if (url.startsWith('https://api.zxspro.cn/xpay/')) {
+    if (payPageError) return response('商户余额不足,请联系商户进行充值', 'https://api.zxspro.cn/xpay/epay/submit.php');
     return response('<html>cashier</html>', 'https://api.zxspro.cn/pay/XP-14945');
   }
   if (url.startsWith('https://api.zxspro.cn/api/order/qrcode')) {
@@ -169,6 +171,13 @@ async function main() {
   const afterRetryOrders = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
   assert.equal(afterRetryOrders, beforeRetryOrders + 1);
   assert.ok(retryCompleted.qr_content.startsWith('https://qr.alipay.com/'));
+
+  payPageError = true;
+  const rejectedQueued = origin.enqueue({ site_id: 's1', pay_id: 'sub2_TEST_REJECTED', amount: '4.04' });
+  const rejected = await origin.process(rejectedQueued.job.id);
+  assert.equal(rejected.status, 'failed');
+  assert.match(rejected.error, /商户余额不足|Origin pay page rejected/);
+  payPageError = false;
 
   const noTokenSite = { ...site, payment: normalizePaymentConfig({ ...site.payment, recharge: { ...site.payment.recharge, token_env: 'MISSING_TOKEN' } }) };
   const noTokenPayment = createPaymentService({ stateFile: path.join(tmp, 'no-token-payment.json'), getSites: () => [noTokenSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
