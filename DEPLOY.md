@@ -102,7 +102,7 @@ APK 属于构建产物，不入库。
 
 ## 5. 磁盘现状（2026-11-30 清理后）
 
-根分区 9.7G，已用 7.3G，可用 2.0G（80%）。清理前只剩 137M，已恢复到安全水位。
+根分区 9.7G，已用 7.2G，可用 2.1G（78%）。清理前只剩 137M，已恢复到安全水位。
 
 ### 已清理（2026-11-30）
 
@@ -114,7 +114,9 @@ APK 属于构建产物，不入库。
 | apt 缓存 | 约 257M | `apt-get clean` + 清空 `/var/lib/apt/lists` |
 | journal | 127M | 压到 50M |
 | Docker 容器日志 | 约 210M | postgres、new-api、sub2api、redis、cli-proxy-api |
-| `cpaproxy-monitor` | - | 停用并删除 systemd unit（目录 `/root/cpaproxy` 仍在） |
+| `cpaproxy-monitor` | - | 停用并删除 systemd unit |
+| `/root/cpaproxy` | 162M | paykit、cliproxy 监控数据；sub2api 已迁到 `/opt/sub2api` |
+| paykit 服务 + nginx `/pay/` | - | unit 删除，`/pay/` 路由移除（nginx 配置有备份） |
 
 ### 当前主要占用
 
@@ -124,7 +126,7 @@ APK 属于构建产物，不入库。
 | `/var/lib/containerd` | 1.4G | Docker 镜像层，5 个镜像都在用 | 不要动 |
 | `/var/lib/docker` | 1.5G | 含挂载视图，部分与 containerd 重复计数 | 不要动 |
 | `/var/lib/mysql` | 275M | MariaDB 数据（yudao 相关，服务已停） | 确认不用后可清 |
-| `/root/cpaproxy` | 162M | paykit / sub2api 旧目录，paykit 服务已停 | 确认后可删 |
+| `/opt/sub2api` | 约 20M | sub2api 数据 + compose（原 `/root/cpaproxy/sub2api`） | 不要动 |
 | `/opt/yudao` | 159M | 若依 jar，服务已停 | 确认后可删 |
 | `/var/log` | 90M | journal + nginx + letsencrypt | 定期 vacuum |
 | `/opt/ai-gateway` | 88M | new-api / cli-proxy-api 正在运行 | 不要动 |
