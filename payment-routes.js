@@ -201,6 +201,16 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
       res.status(500).json({ ok: false, message: error.code || error.message || 'ORIGIN_RECHARGE_STATUS_FAILED' });
     }
   });
+  router.post('/recharge/recover', async (req, res) => {
+    if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    try {
+      const siteId = String(req.body?.site_id || '').trim();
+      const count = await originRecharge.recoverDue(Math.max(1, Math.min(Number(req.body?.limit) || 5, 20)), { siteId });
+      res.json({ ok: true, data: { recovered: count } });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
+    }
+  });
   router.post('/recharge/test', async (req, res) => {
     if (!originRecharge) return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
     try {
@@ -211,6 +221,7 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
         pay_id: 'TEST-ORIGIN-' + Date.now(),
         amount,
         channel: 'alipay',
+        auto_recovery: false,
       });
       if (!queued) return res.status(409).json({ ok: false, message: 'ORIGIN_RECHARGE_DISABLED' });
       const job = await originRecharge.process(queued.job.id);

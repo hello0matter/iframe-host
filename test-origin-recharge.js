@@ -95,6 +95,12 @@ async function main() {
   assert.equal(portableDefaults.refresh_url, '');
   assert.equal(portableDefaults.qr_api_url, '');
   assert.equal(portableDefaults.qr_api_order_id_regex, '/([^/?#]+)(?:[?#]|$)');
+  assert.equal(portableDefaults.qr_image_path, 'qr_image_url');
+  assert.equal(portableDefaults.qr_scheme_path, 'scheme');
+  assert.equal(portableDefaults.pay_page_qr_regex, '');
+  assert.equal(portableDefaults.recovery_enabled, true);
+  assert.equal(portableDefaults.recovery_interval_ms, 60000);
+  assert.equal(portableDefaults.recovery_require_device_online, true);
   assert.throws(() => normalizePaymentConfig({ recharge: { enabled: true } }), /URL is required/);
   assert.equal(site.payment.recharge.enabled, true);
   assert.equal(site.payment.recharge.amount_mode, 'settled');
@@ -204,7 +210,220 @@ async function main() {
   assert.equal(defaultEnvService.status('s1').token_configured, true);
   delete process.env.IH_ORIGIN_8888_TOKEN;
 
-  console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup and phone dispatch.');
+  // Recovery monitor: only jobs explicitly marked auto_recovery === true are
+  // eligible. Legacy jobs (field absent) and test jobs must never create orders.
+  const eligibilityClock = Date.now();
+  const eligibilityFile = path.join(tmp, 'eligibility-state.json');
+  fs.writeFileSync(eligibilityFile, JSON.stringify({
+    version: 1,
+    tokens: {},
+    jobs: [
+      {
+        id: 'opened-job', site_id: 's1', pay_id: 'OLD-OPENED', amount: '1.00',
+        auto_recovery: true, status: 'completed', intent_id: 'i-opened', task_id: 't-opened',
+        expires_at: new Date(eligibilityClock - 1000).toISOString(),
+        recovery_status: 'retry_scheduled', next_recovery_at: 0,
+        created_at: new Date(eligibilityClock - 60000).toISOString(),
+        updated_at: new Date(eligibilityClock - 60000).toISOString(),
+      },
+      {
+        id: 'legacy-job', site_id: 's1', pay_id: 'OLD-LEGACY', amount: '1.00',
+        status: 'failed', recovery_status: 'retry_scheduled', next_recovery_at: 0,
+        created_at: new Date(eligibilityClock - 60000).toISOString(),
+        updated_at: new Date(eligibilityClock - 60000).toISOString(),
+      },
+    ],
+  }, null, 2));
+  const eligibilityStub = {
+    getIntent: id => ({ id, status: 'dispatched', expires_at: new Date(eligibilityClock - 1000).toISOString() }),
+    getTask: id => ({ id, status: 'opened', device_id: 'phone-1' }),
+    devices: () => [{ id: 'phone-1', last_seen_at: new Date(eligibilityClock).toISOString() }],
+    cancelIntent: () => {},
+  };
+  const eligibilityOrigin = createOriginRechargeService({
+    stateFile: eligibilityFile,
+    getSites: () => [site],
+    paymentService: eligibilityStub,
+    now: () => eligibilityClock,
+    env: {},
+    fetchImpl,
+  });
+  assert.equal(await eligibilityOrigin.recoverDue(5), 0);
+
+  // A real new job is recovered after the upstream comes back, using a fresh
+  // origin order because the old order was rejected before any QR existed.
+  let recoveryClock = Date.now();
+  const recoverySite = { ...site, payment: normalizePaymentConfig({
+    ...site.payment,
+    recharge: {
+      ...site.payment.recharge,
+      recovery_interval_ms: 15000,
+      recovery_max_interval_ms: 60000,
+      recovery_max_attempts: 3,
+    },
+  }) };
+  const recoveryPayment = createPaymentService({
+    stateFile: path.join(tmp, 'recovery-payment.json'),
+    getSites: () => [recoverySite],
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' },
+    now: () => recoveryClock,
+  });
+  const recoveryOrigin = createOriginRechargeService({
+    stateFile: path.join(tmp, 'recovery-origin.json'),
+    getSites: () => [recoverySite],
+    paymentService: recoveryPayment,
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+    now: () => recoveryClock,
+  });
+  recoveryPayment.registerDevice({ device_id: 'phone-1', name: 'test phone' });
+  const recoveryOrdersBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  payPageError = true;
+  const recoveryQueued = recoveryOrigin.enqueue({ site_id: 's1', pay_id: 'sub2_RECOVER_1', amount: '1.02' });
+  const recoveryFailed = await recoveryOrigin.process(recoveryQueued.job.id);
+  assert.equal(recoveryFailed.status, 'failed');
+  assert.equal(recoveryFailed.recovery_status, 'retry_scheduled');
+  assert.ok(recoveryFailed.next_recovery_at > recoveryClock);
+  payPageError = false;
+  recoveryClock += 16000;
+  assert.equal(await recoveryOrigin.recoverDue(5, { siteId: 's1' }), 1);
+  const recoveryJob = recoveryOrigin.list('s1').find(job => job.id === recoveryQueued.job.id);
+  assert.equal(recoveryJob.status, 'completed');
+  assert.equal(recoveryJob.recovery_status, 'succeeded');
+  assert.notEqual(recoveryJob.origin_order_ref, recoveryFailed.origin_order_ref);
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, recoveryOrdersBefore + 2);
+
+  // A test job never schedules or executes automatic recovery.
+  const testClock = Date.now();
+  const testPayment = createPaymentService({
+    stateFile: path.join(tmp, 'test-recovery-payment.json'),
+    getSites: () => [site],
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' },
+    now: () => testClock,
+  });
+  const testOrigin = createOriginRechargeService({
+    stateFile: path.join(tmp, 'test-recovery-origin.json'),
+    getSites: () => [site],
+    paymentService: testPayment,
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+    now: () => testClock,
+  });
+  const testOrdersBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  payPageError = true;
+  const testQueued = testOrigin.enqueue({ site_id: 's1', pay_id: 'TEST-ORIGIN-NO-RETRY', amount: '1.00', auto_recovery: false });
+  const testFailed = await testOrigin.process(testQueued.job.id);
+  assert.equal(testFailed.status, 'failed');
+  assert.equal(testFailed.recovery_status, undefined);
+  assert.equal(await testOrigin.recoverDue(5), 0);
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, testOrdersBefore + 1);
+  payPageError = false;
+
+  // When the phone is offline the monitor waits instead of creating a QR that
+  // would expire before anyone could scan it.
+  let offlineClock = Date.now();
+  const offlineSite = { ...site, payment: normalizePaymentConfig({
+    ...site.payment,
+    recharge: { ...site.payment.recharge, recovery_interval_ms: 15000, recovery_max_interval_ms: 60000 },
+  }) };
+  const offlinePayment = createPaymentService({
+    stateFile: path.join(tmp, 'offline-payment.json'),
+    getSites: () => [offlineSite],
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' },
+    now: () => offlineClock,
+  });
+  const offlineOrigin = createOriginRechargeService({
+    stateFile: path.join(tmp, 'offline-origin.json'),
+    getSites: () => [offlineSite],
+    paymentService: offlinePayment,
+    env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+    now: () => offlineClock,
+  });
+  const offlineOrdersBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  payPageError = true;
+  const offlineQueued = offlineOrigin.enqueue({ site_id: 's1', pay_id: 'sub2_OFFLINE_1', amount: '1.02' });
+  await offlineOrigin.process(offlineQueued.job.id);
+  payPageError = false;
+  offlineClock += 16000;
+  assert.equal(await offlineOrigin.recoverDue(5), 0);
+  const waitingJob = offlineOrigin.list('s1').find(job => job.id === offlineQueued.job.id);
+  assert.equal(waitingJob.recovery_status, 'waiting_device');
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, offlineOrdersBefore + 1);
+  offlinePayment.registerDevice({ device_id: 'phone-1', name: 'test phone' });
+  offlineClock += 16000;
+  assert.equal(await offlineOrigin.recoverDue(5), 1);
+  assert.equal(offlineOrigin.list('s1').find(job => job.id === offlineQueued.job.id).status, 'completed');
+
+  // QR compatibility: direct content, relative image, cashier page regex and a
+  // pay URL that redirects to the QR itself.
+  async function runQrVariant(payId, order, pageUrl, pageHtml, extraRecharge = {}) {
+    const variantSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '',
+        pay_page_qr_regex: '',
+        ...extraRecharge,
+      },
+    }) };
+    const variantPayment = createPaymentService({
+      stateFile: path.join(tmp, 'qr-' + payId + '-payment.json'),
+      getSites: () => [variantSite],
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' },
+    });
+    const variantFetch = async (url, options = {}) => {
+      calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+      if (url === 'https://8888ok.cc/api/v1/payment/orders') return response({ code: 0, data: order });
+      if (url === order.pay_url) return response(pageHtml || '<html>cashier</html>', pageUrl || url);
+      return response({ code: 404, message: 'unexpected' }, url, 404);
+    };
+    const variantOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'qr-' + payId + '-origin.json'),
+      getSites: () => [variantSite],
+      paymentService: variantPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      fetchImpl: variantFetch,
+    });
+    const queuedVariant = variantOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.02' });
+    const done = await variantOrigin.process(queuedVariant.job.id);
+    assert.equal(done.status, 'completed', payId + ': ' + done.error);
+    const variantIntent = variantPayment.listIntents('s1').find(row => row.order_ref === 'origin:' + payId);
+    assert.ok(variantIntent, payId + ': intent');
+    return variantIntent;
+  }
+
+  const directIntent = await runQrVariant('QR-DIRECT', {
+    order_id: 9001, out_trade_no: 'QR-DIRECT', pay_amount: 1.02,
+    qr_code: 'https://qr.alipay.com/direct', expires_at: '2027-12-01T00:00:00Z',
+  });
+  assert.equal(directIntent.qr_content, 'https://qr.alipay.com/direct');
+
+  const imageIntent = await runQrVariant('QR-IMAGE', {
+    order_id: 9002, out_trade_no: 'QR-IMAGE', pay_amount: 1.02,
+    pay_url: 'https://origin.test/pay/2', qr_image_url: '/img/qr.png', expires_at: '2027-12-01T00:00:00Z',
+  });
+  assert.equal(imageIntent.qr_image_url, 'https://origin.test/img/qr.png');
+
+  const regexIntent = await runQrVariant('QR-REGEX', {
+    order_id: 9003, out_trade_no: 'QR-REGEX', pay_amount: 1.02,
+    pay_url: 'https://origin.test/pay/3', expires_at: '2027-12-01T00:00:00Z',
+  }, 'https://origin.test/pay/3', '<div data-qr="https://qr.alipay.com/page"></div>', { pay_page_qr_regex: 'data-qr="([^"]+)"' });
+  assert.equal(regexIntent.qr_content, 'https://qr.alipay.com/page');
+
+  const redirectIntent = await runQrVariant('QR-REDIRECT', {
+    order_id: 9004, out_trade_no: 'QR-REDIRECT', pay_amount: 1.02,
+    pay_url: 'https://origin.test/pay/4', expires_at: '2027-12-01T00:00:00Z',
+  }, 'https://qr.alipay.com/redirected', '<html>redirected</html>');
+  assert.equal(redirectIntent.qr_content, 'https://qr.alipay.com/redirected');
+
+  const base64Intent = await runQrVariant('QR-BASE64', {
+    order_id: 9005, out_trade_no: 'QR-BASE64', pay_amount: 1.02,
+    qr_code: 'A'.repeat(160), expires_at: '2027-12-01T00:00:00Z',
+  });
+  assert.ok(base64Intent.qr_image_url.startsWith('data:image/png;base64,'));
+
+  console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

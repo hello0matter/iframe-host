@@ -86,6 +86,16 @@ function normalizeOriginRecharge(raw) {
   if (enabled && !urlText) throw new Error('payment: origin order URL is required when recharge is enabled');
   const refreshText = typeof source.refresh_url === 'string' ? source.refresh_url.trim() : '';
   const qrApiText = typeof source.qr_api_url === 'string' ? source.qr_api_url.trim() : '';
+  const recoveryInterval = Number(source.recovery_interval_ms ?? 60000);
+  const recoveryMaxInterval = Number(source.recovery_max_interval_ms ?? 300000);
+  const recoveryMaxAttempts = Number(source.recovery_max_attempts ?? 20);
+  const recoveryMaxAge = Number(source.recovery_max_age_ms ?? 86400000);
+  const recoveryDeviceOnline = Number(source.recovery_device_online_ms ?? 120000);
+  if (!Number.isInteger(recoveryInterval) || recoveryInterval < 15000 || recoveryInterval > 3600000) throw new Error('payment: invalid recovery interval');
+  if (!Number.isInteger(recoveryMaxInterval) || recoveryMaxInterval < recoveryInterval || recoveryMaxInterval > 3600000) throw new Error('payment: invalid recovery maximum interval');
+  if (!Number.isInteger(recoveryMaxAttempts) || recoveryMaxAttempts < 1 || recoveryMaxAttempts > 200) throw new Error('payment: invalid recovery attempts');
+  if (!Number.isInteger(recoveryMaxAge) || recoveryMaxAge < 60000 || recoveryMaxAge > 604800000) throw new Error('payment: invalid recovery age');
+  if (!Number.isInteger(recoveryDeviceOnline) || recoveryDeviceOnline < 30000 || recoveryDeviceOnline > 900000) throw new Error('payment: invalid recovery device timeout');
   return {
     enabled,
     url: urlText ? configuredUrl(urlText, 'origin order URL') : '',
@@ -103,8 +113,11 @@ function normalizeOriginRecharge(raw) {
     order_id_path: configuredPath(source.order_id_path || 'order_id', 'origin order ID path'),
     pay_url_path: configuredPath(source.pay_url_path || 'pay_url', 'origin pay URL path'),
     qr_content_path: configuredPath(source.qr_content_path || 'qr_code', 'origin QR content path'),
+    qr_image_path: configuredPath(source.qr_image_path || 'qr_image_url', 'origin QR image path'),
+    qr_scheme_path: configuredPath(source.qr_scheme_path || 'scheme', 'origin QR scheme path'),
     pay_amount_path: configuredPath(source.pay_amount_path || 'pay_amount', 'origin paid amount path'),
     expires_at_path: configuredPath(source.expires_at_path || 'expires_at', 'origin expiry path'),
+    pay_page_qr_regex: configuredRegex(source.pay_page_qr_regex || '', 'origin pay page QR regex'),
     qr_api_url: qrApiText ? configuredUrl(qrApiText, 'QR API URL') : '',
     qr_api_order_id_regex: configuredRegex(source.qr_api_order_id_regex || '/([^/?#]+)(?:[?#]|$)', 'QR API order ID regex'),
     qr_api_body_template: source.qr_api_body_template && typeof source.qr_api_body_template === 'object' && !Array.isArray(source.qr_api_body_template)
@@ -112,6 +125,13 @@ function normalizeOriginRecharge(raw) {
     qr_api_qrcode_path: configuredPath(source.qr_api_qrcode_path || 'data.qrcode', 'QR API QR content path'),
     qr_api_scheme_path: configuredPath(source.qr_api_scheme_path || 'data.scheme', 'QR API scheme path'),
     qr_api_qrcode_data_path: configuredPath(source.qr_api_qrcode_data_path || 'data.qrcode_data', 'QR API image path'),
+    recovery_enabled: source.recovery_enabled !== false,
+    recovery_interval_ms: recoveryInterval,
+    recovery_max_interval_ms: recoveryMaxInterval,
+    recovery_max_attempts: recoveryMaxAttempts,
+    recovery_max_age_ms: recoveryMaxAge,
+    recovery_device_online_ms: recoveryDeviceOnline,
+    recovery_require_device_online: source.recovery_require_device_online !== false,
   };
 }
 

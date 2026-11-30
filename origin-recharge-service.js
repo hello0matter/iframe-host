@@ -54,6 +54,47 @@ function payPageRejection(page) {
   const known = text.match(/(?:商户余额不足|商户不存在|订单不存在|订单已失效|订单失效|未找到订单|请联系商户|支付通道|通道维护|系统维护)[^。！!\n]{0,160}/);
   return known ? known[0].slice(0, 240) : '';
 }
+function parseTimestamp(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 100000000000 ? Math.round(value * 1000) : Math.round(value);
+  const text = String(value).trim();
+  if (/^\d{10,13}$/.test(text)) {
+    const number = Number(text);
+    return number < 100000000000 ? number * 1000 : number;
+  }
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function isExpired(value, at) {
+  const timestamp = parseTimestamp(value);
+  return timestamp > 0 && timestamp <= at;
+}
+function isTestJob(job) {
+  return job.auto_recovery === false || /^TEST-ORIGIN-/i.test(String(job.pay_id || ''));
+}
+function looksLikeQr(value) {
+  const text = String(value || '').trim();
+  return /^(?:alipays?|weixin|https?:\/\/qr\.alipay\.com\/|https?:\/\/.*(?:qrcode|qr\.))/i.test(text);
+}
+function looksLikeImage(value) {
+  const text = String(value || '').trim();
+  return /^data:image\//i.test(text)
+    || /^https?:\/\/[^\s]+\.(?:png|jpe?g|gif|webp|bmp|svg)(?:[?#][^\s]*)?$/i.test(text)
+    || /^\/[^\s]+\.(?:png|jpe?g|gif|webp|bmp|svg)(?:[?#][^\s]*)?$/i.test(text);
+}
+function normalizeQr(value, baseUrl) {
+  let text = String(value || '').trim();
+  if (!text) return { content: '', image: '' };
+  if (/^data:image\//i.test(text)) return { content: '', image: text };
+  if (text.length >= 120 && /^[A-Za-z0-9+/=\r\n]+$/.test(text)) {
+    return { content: '', image: 'data:image/png;base64,' + text.replace(/\s+/g, '') };
+  }
+  if (text.startsWith('/') && !text.startsWith('//') && baseUrl) {
+    try { text = new URL(text, baseUrl).href; } catch {}
+  }
+  if (looksLikeImage(text)) return { content: '', image: text };
+  return { content: text, image: '' };
+}
 
 function createOriginRechargeService(options = {}) {
   const stateFile = path.resolve(options.stateFile || path.join(process.cwd(), 'origin-recharge-state.json'));
@@ -65,6 +106,7 @@ function createOriginRechargeService(options = {}) {
   const logger = options.logger || (() => {});
   let state = null;
   const processing = new Set();
+  const recovering = new Set();
   let timer = null;
 
   function emptyState() { return { version: 1, jobs: [], tokens: {} }; }
@@ -268,7 +310,17 @@ function createOriginRechargeService(options = {}) {
       originOrderId = String(pick(response.json, root, config.order_id_path) || '').trim();
       payUrl = String(pick(response.json, root, config.pay_url_path) || '').trim();
       if (payUrl && !/^https?:\/\//i.test(payUrl)) throw new OriginRechargeError('ORIGIN_PAY_URL_INVALID', 'Origin pay URL is not HTTP(S)', 502);
-      qrContent = String(pick(response.json, root, config.qr_content_path) || '').trim();
+      qrContent = String(pick(response.json, root, config.qr_content_path) || pick(response.json, root, config.qr_scheme_path) || '').trim();
+      qrImageUrl = String(pick(response.json, root, config.qr_image_path) || '').trim();
+      const orderQr = normalizeQr(qrContent, payUrl);
+      if (orderQr.content) qrContent = orderQr.content;
+      if (orderQr.image) {
+        qrImageUrl = qrImageUrl || orderQr.image;
+        qrContent = '';
+      }
+      const orderImage = normalizeQr(qrImageUrl, payUrl);
+      if (orderImage.image) qrImageUrl = orderImage.image;
+      else if (!qrContent && orderImage.content) qrContent = orderImage.content;
       expiresAt = String(pick(response.json, root, config.expires_at_path) || '').trim();
       const paidAmount = pick(response.json, root, config.pay_amount_path);
       intentAmount = Number.isFinite(Number(paidAmount)) && Number(paidAmount) > 0 ? Number(paidAmount).toFixed(2) : amount;
@@ -276,6 +328,7 @@ function createOriginRechargeService(options = {}) {
       job.origin_order_id = originOrderId;
       job.pay_url = payUrl;
       job.qr_content = qrContent;
+      job.qr_image_data = qrImageUrl;
       job.expires_at = expiresAt;
       job.pay_amount = intentAmount;
       event(job, 'origin_order_created', { origin_order_ref: originRef, amount });
@@ -288,26 +341,64 @@ function createOriginRechargeService(options = {}) {
       if (!page.ok) throw new OriginRechargeError('ORIGIN_PAY_PAGE_HTTP_' + page.status, 'Origin pay page HTTP ' + page.status, 502);
       const rejection = payPageRejection(page);
       if (rejection) throw new OriginRechargeError('ORIGIN_PAY_PAGE_REJECTED', 'Origin pay page rejected the order: ' + rejection, 502);
+      if (!qrContent && !qrImageUrl) {
+        const pageContentType = String(page.contentType || '').toLowerCase();
+        const pageText = String(page.text || '').trim();
+        if (pageContentType.startsWith('image/') || looksLikeImage(page.url)) qrImageUrl = page.url;
+        else if (looksLikeQr(page.url)) qrContent = page.url;
+        else if (pageText.length > 0 && pageText.length <= 4096 && looksLikeQr(pageText)) qrContent = pageText;
+      }
+      if (config.pay_page_qr_regex) {
+        let pageMatch = null;
+        try { pageMatch = String(page.text || '').match(new RegExp(config.pay_page_qr_regex)); } catch {}
+        const pageQr = String(pageMatch && (pageMatch[1] || pageMatch[0]) || '').trim();
+        if (pageQr) {
+          const pageQrValue = normalizeQr(pageQr, page.url);
+          if (pageQrValue.image) qrImageUrl = pageQrValue.image;
+          else if (pageQrValue.content) qrContent = pageQrValue.content;
+        }
+      }
+      if (qrContent || qrImageUrl) {
+        job.qr_content = qrContent;
+        job.qr_image_data = qrImageUrl;
+        write();
+      }
       let match = null;
       try { match = page.url.match(new RegExp(config.qr_api_order_id_regex)); } catch {}
       if (!match) {
         try { match = String(page.text || '').match(new RegExp(config.qr_api_order_id_regex)); } catch {}
       }
       xpayOrderId = String(match && match[1] ? match[1] : '').trim();
-      if (!xpayOrderId) throw new OriginRechargeError('ORIGIN_PAY_ORDER_ID_MISSING', 'Cannot find the cashier order ID from the pay page URL', 502);
-      if (!config.qr_api_url) throw new OriginRechargeError('ORIGIN_QR_API_URL_MISSING', 'QR API URL is not configured', 409);
-      const qrBody = renderValue(config.qr_api_body_template, { ...vars, xpay_order_id: xpayOrderId, cashier_order_id: xpayOrderId, origin_order_ref: originRef });
-      const qrResponse = await request(config.qr_api_url, {
-        method: 'POST',
-        headers: browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }),
-        body: JSON.stringify(qrBody),
-      }, config.timeout_ms);
-      if (!qrResponse.ok || !qrResponse.json || !responseOk(qrResponse.json)) {
-        throw new OriginRechargeError('ORIGIN_QR_API_FAILED', responseMessage(qrResponse.json, 'QR API HTTP ' + qrResponse.status), 502);
+      if (!qrContent && !qrImageUrl) {
+        // Some cashiers redirect straight to the QR URL or to a QR image.
+        if (looksLikeQr(payUrl)) qrContent = payUrl;
+        else if (looksLikeImage(payUrl)) qrImageUrl = payUrl;
+        else if (!config.qr_api_url) throw new OriginRechargeError('ORIGIN_QR_API_URL_MISSING', 'QR API URL is not configured', 409);
+        else {
+          if (!xpayOrderId) throw new OriginRechargeError('ORIGIN_PAY_ORDER_ID_MISSING', 'Cannot find the cashier order ID from the pay page URL', 502);
+          const qrBody = renderValue(config.qr_api_body_template, { ...vars, xpay_order_id: xpayOrderId, cashier_order_id: xpayOrderId, origin_order_ref: originRef });
+          const qrResponse = await request(config.qr_api_url, {
+            method: 'POST',
+            headers: browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }),
+            body: JSON.stringify(qrBody),
+          }, config.timeout_ms);
+          if (!qrResponse.ok || !qrResponse.json || !responseOk(qrResponse.json)) {
+            throw new OriginRechargeError('ORIGIN_QR_API_FAILED', responseMessage(qrResponse.json, 'QR API HTTP ' + qrResponse.status), 502);
+          }
+          const qrRoot = responseRoot(qrResponse.json);
+          qrContent = String(pick(qrResponse.json, qrRoot, config.qr_api_qrcode_path) || pick(qrResponse.json, qrRoot, config.qr_api_scheme_path) || '').trim();
+          qrImageUrl = String(pick(qrResponse.json, qrRoot, config.qr_api_qrcode_data_path) || '').trim();
+          const apiQr = normalizeQr(qrContent, payUrl);
+          if (apiQr.content) qrContent = apiQr.content;
+          if (apiQr.image) {
+            qrImageUrl = qrImageUrl || apiQr.image;
+            qrContent = '';
+          }
+          const apiImage = normalizeQr(qrImageUrl, payUrl);
+          if (apiImage.image) qrImageUrl = apiImage.image;
+          else if (!qrContent && apiImage.content) qrContent = apiImage.content;
+        }
       }
-      const qrRoot = responseRoot(qrResponse.json);
-      qrContent = String(pick(qrResponse.json, qrRoot, config.qr_api_qrcode_path) || pick(qrResponse.json, qrRoot, config.qr_api_scheme_path) || '').trim();
-      qrImageUrl = String(pick(qrResponse.json, qrRoot, config.qr_api_qrcode_data_path) || '').trim();
       job.xpay_order_id = xpayOrderId;
       job.qr_content = qrContent;
       job.qr_image_data = qrImageUrl;
@@ -323,11 +414,11 @@ function createOriginRechargeService(options = {}) {
     }
     if (!intent) {
       const created = paymentService.createIntent(site.id, {
-        adapter: 'xp_pay',
+        adapter: site.payment.adapter || 'generic',
         order_ref: intentOrderRef,
         amount: intentAmount,
         currency: 'CNY',
-        channel: 'alipay',
+        channel: job.channel || 'alipay',
         qr_content: qrContent,
         qr_image_url: qrImageUrl,
         pay_url: payUrl,
@@ -346,8 +437,12 @@ function createOriginRechargeService(options = {}) {
       write();
     }
     if (site.payment.auto_dispatch && !intent.task_id && ['normalized', 'awaiting_user_approval', 'needs_review'].includes(intent.status)) {
+      const configuredExecution = site.payment.default_execution;
+      const execution = ['qr_open_device', 'qr_display', 'browser_assist', 'notification_settle'].includes(configuredExecution)
+        ? configuredExecution
+        : 'qr_open_device';
       intent = paymentService.dispatchIntent(intent.id, {
-        execution: 'qr_open_device',
+        execution,
         device_id: site.payment.device_id || undefined,
       });
     }
@@ -387,6 +482,7 @@ function createOriginRechargeService(options = {}) {
       vmq_intent_id: String(input.vmq_intent_id || input.vmqIntentId || '').slice(0, 64),
       amount: Number(amount).toFixed(2),
       channel: String(input.channel || 'alipay').slice(0, 40),
+      auto_recovery: input.auto_recovery !== false,
       status: 'queued',
       attempts: 0,
       created_at: nowIso(now),
@@ -399,6 +495,147 @@ function createOriginRechargeService(options = {}) {
     write();
     return { job: clone(job), duplicate: false };
   }
+  function jobIntent(job) {
+    if (!job.intent_id || !paymentService) return null;
+    try { return paymentService.getIntent(job.intent_id); } catch { return null; }
+  }
+  function jobTask(job) {
+    if (!job.task_id || !paymentService || typeof paymentService.getTask !== 'function') return null;
+    try { return paymentService.getTask(job.task_id); } catch { return null; }
+  }
+  function scheduleRecovery(job, config, status) {
+    const attempts = Number(job.recovery_attempts || 0);
+    const factor = Math.min(2 ** Math.min(attempts, 5), 8);
+    const delay = Math.min(config.recovery_max_interval_ms, config.recovery_interval_ms * factor);
+    job.recovery_status = status;
+    job.last_recovery_at = nowIso(now);
+    job.next_recovery_at = now() + delay;
+    event(job, 'recovery_scheduled', { status, delay_ms: delay, next_recovery_at: job.next_recovery_at });
+  }
+  function deviceIsOnline(site, job, config) {
+    if (!config.recovery_require_device_online) return true;
+    if (!paymentService || typeof paymentService.devices !== 'function') return true;
+    if (site.payment && site.payment.default_execution && site.payment.default_execution !== 'qr_open_device') return true;
+    const devices = paymentService.devices();
+    if (!devices.length) return false;
+    let wanted = site.payment && site.payment.device_id || '';
+    const task = jobTask(job);
+    if (!wanted && task) wanted = task.device_id || '';
+    const at = now();
+    return devices.some(device => {
+      if (wanted && device.id !== wanted) return false;
+      const seen = parseTimestamp(device.last_seen_at);
+      return seen > 0 && at - seen <= config.recovery_device_online_ms;
+    });
+  }
+  function isRecoveryEligible(job, at) {
+    if (!['failed', 'completed', 'awaiting_dispatch'].includes(job.status)) return false;
+    if (job.auto_recovery !== true) return false;
+    if (['exhausted', 'expired'].includes(job.recovery_status)) return false;
+    const intent = jobIntent(job);
+    if (intent && ['settled', 'fulfilled', 'cancelled'].includes(intent.status)) return false;
+    if (job.status === 'failed') return true;
+    const task = jobTask(job);
+    // Once the QR has been shown to the phone, a second origin order could be
+    // paid twice. Such jobs must be retried manually, never by the monitor.
+    if (task && ['opened', 'user_confirmed', 'notification_seen'].includes(task.status)) return false;
+    const expiry = parseTimestamp((intent && intent.expires_at) || (task && task.payload && task.payload.expires_at) || job.expires_at);
+    return expiry > 0 && expiry <= at;
+  }
+  function shouldResetForFresh(job, at) {
+    if (job.status === 'failed') {
+      if (job.intent_id || job.task_id) return true;
+      if (job.expires_at && isExpired(job.expires_at, at)) return true;
+      if (['ORIGIN_PAY_PAGE_REJECTED', 'ORIGIN_ORDER_REJECTED'].includes(job.error_code)) return true;
+      return false;
+    }
+    return true;
+  }
+  function resetForFresh(job) {
+    if (job.intent_id && paymentService && typeof paymentService.cancelIntent === 'function') {
+      try { paymentService.cancelIntent(job.intent_id); } catch {}
+    }
+    for (const key of ['origin_order_ref', 'origin_order_id', 'pay_url', 'qr_content', 'qr_image_data', 'qr_image_url', 'xpay_order_id', 'expires_at', 'pay_amount', 'intent_id', 'task_id']) delete job[key];
+    job.status = 'queued';
+    job.error = '';
+    job.error_code = '';
+    event(job, 'recovery_fresh_order');
+  }
+  async function recoverDue(limit = 2, options = {}) {
+    load();
+    const at = now();
+    let count = 0;
+    const candidates = state.jobs.slice().sort((a, b) => Number(a.next_recovery_at || 0) - Number(b.next_recovery_at || 0));
+    for (const job of candidates) {
+      if (count >= limit) break;
+      if (processing.has(job.id) || recovering.has(job.id) || isTestJob(job)) continue;
+      if (job.auto_recovery !== true) continue;
+      if (options.siteId && job.site_id !== options.siteId) continue;
+      const site = siteById(job.site_id);
+      const config = configFor(site);
+      if (!site || !config || !config.enabled || !config.recovery_enabled) continue;
+      if (['exhausted', 'expired'].includes(job.recovery_status)) continue;
+      const started = parseTimestamp(job.recovery_started_at || job.created_at);
+      if (started && at - started > config.recovery_max_age_ms) {
+        job.recovery_status = 'expired';
+        job.next_recovery_at = 0;
+        event(job, 'recovery_expired', { age_ms: at - started });
+        write();
+        continue;
+      }
+      if (Number(job.recovery_attempts || 0) >= config.recovery_max_attempts) {
+        job.recovery_status = 'exhausted';
+        job.next_recovery_at = 0;
+        event(job, 'recovery_exhausted', { attempts: Number(job.recovery_attempts || 0) });
+        write();
+        continue;
+      }
+      if (Number(job.next_recovery_at || 0) > at) continue;
+      if (!isRecoveryEligible(job, at)) continue;
+      if (!deviceIsOnline(site, job, config)) {
+        job.recovery_status = 'waiting_device';
+        job.next_recovery_at = at + config.recovery_interval_ms;
+        event(job, 'recovery_waiting_device', { next_recovery_at: job.next_recovery_at });
+        write();
+        continue;
+      }
+      recovering.add(job.id);
+      try {
+        job.recovery_attempts = Number(job.recovery_attempts || 0) + 1;
+        job.recovery_started_at = job.recovery_started_at || nowIso(now);
+        job.last_recovery_at = nowIso(now);
+        job.next_recovery_at = 0;
+        job.recovery_status = 'running';
+        event(job, 'recovery_started', { attempt: job.recovery_attempts });
+        if (shouldResetForFresh(job, at)) resetForFresh(job);
+        else {
+          job.status = 'queued';
+          job.error = '';
+          job.error_code = '';
+          event(job, 'recovery_retry');
+        }
+        write();
+        const result = await processJob(job.id);
+        if (result && ['completed', 'awaiting_dispatch'].includes(result.status)) {
+          job.recovery_status = 'succeeded';
+          job.next_recovery_at = 0;
+          event(job, 'recovery_succeeded', { status: result.status, task_id: result.task_id || '' });
+        } else if (job.recovery_status !== 'retry_scheduled') {
+          scheduleRecovery(job, config, 'retry_scheduled');
+        }
+        write();
+        count += 1;
+      } catch (error) {
+        job.error = sanitizeError(error);
+        scheduleRecovery(job, config, 'retry_scheduled');
+        event(job, 'recovery_failed', { message: job.error });
+        write();
+      } finally {
+        recovering.delete(job.id);
+      }
+    }
+    return count;
+  }
   async function processJob(jobId) {
     load();
     if (processing.has(jobId)) return null;
@@ -409,8 +646,12 @@ function createOriginRechargeService(options = {}) {
       return await run(job);
     } catch (error) {
       job.status = 'failed';
+      job.error_code = error.code || 'ORIGIN_RECHARGE_FAILED';
       job.error = sanitizeError(error);
-      event(job, 'failed', { code: error.code || 'ORIGIN_RECHARGE_FAILED', message: job.error });
+      event(job, 'failed', { code: job.error_code, message: job.error });
+      const site = siteById(job.site_id);
+      const config = configFor(site);
+      if (config && config.recovery_enabled && job.auto_recovery === true) scheduleRecovery(job, config, 'retry_scheduled');
       prune();
       write();
       logger('origin recharge failed: ' + job.error);
@@ -438,6 +679,8 @@ function createOriginRechargeService(options = {}) {
   function retry(jobId, options = {}) {
     load();
     const job = findJob(jobId);
+    job.recovery_status = 'manual';
+    job.next_recovery_at = 0;
     if (options.fresh === true) {
       if (job.status !== 'failed') throw new OriginRechargeError('ORIGIN_RECHARGE_NOT_RETRYABLE', 'Only failed jobs can request a new origin order', 409);
       if (job.intent_id || job.task_id || job.qr_content || job.qr_image_data) {
@@ -471,21 +714,39 @@ function createOriginRechargeService(options = {}) {
     load();
     const site = siteById(siteId);
     const config = configFor(site);
+    const jobs = state.jobs.filter(job => job.site_id === siteId && !isTestJob(job));
     return {
       enabled: Boolean(config && config.enabled),
       token_configured: Boolean(tokenFor(siteId)),
       refresh_configured: refreshConfigured(siteId),
+      recovery: config ? {
+        enabled: Boolean(config.recovery_enabled),
+        interval_ms: config.recovery_interval_ms,
+        max_interval_ms: config.recovery_max_interval_ms,
+        max_attempts: config.recovery_max_attempts,
+        max_age_ms: config.recovery_max_age_ms,
+        device_online_ms: config.recovery_device_online_ms,
+        require_device_online: config.recovery_require_device_online,
+        waiting_device: jobs.filter(job => job.recovery_status === 'waiting_device').length,
+        scheduled: jobs.filter(job => job.recovery_status === 'retry_scheduled').length,
+        running: jobs.filter(job => job.recovery_status === 'running').length,
+        succeeded: jobs.filter(job => job.recovery_status === 'succeeded').length,
+        exhausted: jobs.filter(job => job.recovery_status === 'exhausted' || job.recovery_status === 'expired').length,
+      } : null,
       recent: list(siteId, 5),
     };
   }
   function start() {
     if (timer) return;
-    timer = setInterval(() => { processPending(2).catch(error => logger('origin recharge queue: ' + sanitizeError(error))); }, 60000);
+    const tick = () => processPending(2)
+      .then(() => recoverDue(2))
+      .catch(error => logger('origin recharge recovery: ' + sanitizeError(error)));
+    timer = setInterval(tick, 15000);
     timer.unref?.();
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { enqueue, process: processJob, processPending, retry, list, status, tokenForSite: tokenFor, start, stop };
+  return { enqueue, process: processJob, processPending, retry, recoverDue, list, status, tokenForSite: tokenFor, start, stop };
 }
 
 module.exports = { OriginRechargeError, createOriginRechargeService };
