@@ -127,6 +127,10 @@ async function main() {
   assert.equal(vmqPaid.intent.status, 'settled');
   assert.equal(vmqPaid.intent.order_ref, 'V-2');
   assert.equal(vmqPaid.intent.amount, '4.20');
+  assert.equal(vmqPaid.intent.paid_amount, '4.20');
+  assert.equal(vmqPaid.intent.paid_amount_source, 'reallyPrice');
+  assert.equal(vmqPaid.intent.settlement.paid_amount, '4.20');
+  assert.equal(vmqPaid.intent.settlement.amount, '4.20');
   assert.equal(vmqPaid.intent.channel, 'wxpay');
   assert.equal(vmqPaid.intent.source, 'vmq_callback');
   assert.equal(vmqPaid.intent.created_at, new Date(time).toISOString());
@@ -138,7 +142,25 @@ async function main() {
   const checkoutPending = service.createIntent('s1', { adapter: 'vmq', order_ref: 'V-3', amount: '5.00', qr_content: 'https://pay.example/v3' }, { source: 'vmq_checkout' });
   const vmqMismatch = service.recordVmqPayment('s1', { payId: 'V-3', reallyPrice: '6.00', type: '1', eventId: 'payment-vmq-3' });
   assert.equal(vmqMismatch.mismatch, true);
+  assert.equal(vmqMismatch.intent.paid_amount, '6.00');
   assert.equal(service.getIntent(checkoutPending.intent.id).status, 'needs_review');
+
+  const vmqBoth = service.recordVmqPayment('s1', { payId: 'V-5', price: '1.00', reallyPrice: '1.02', type: '1', eventId: 'payment-vmq-5' });
+  assert.equal(vmqBoth.mismatch, false);
+  assert.equal(vmqBoth.intent.amount, '1.02');
+  assert.equal(vmqBoth.intent.paid_amount, '1.02');
+  assert.equal(vmqBoth.intent.paid_amount_source, 'reallyPrice');
+  assert.equal(vmqBoth.intent.requested_amount, '1.00');
+  assert.equal(vmqBoth.intent.settlement.paid_amount, '1.02');
+  assert.equal(vmqBoth.intent.settlement.requested_amount, '1.00');
+
+  const vmqNoPaid = service.recordVmqPayment('s1', { payId: 'V-6', price: '7.00', type: '1', eventId: 'payment-vmq-6' });
+  assert.equal(vmqNoPaid.missing_paid_amount, true);
+  assert.equal(vmqNoPaid.mismatch, true);
+  assert.equal(vmqNoPaid.intent.status, 'needs_review');
+  assert.equal(vmqNoPaid.intent.paid_amount, '');
+  assert.equal(vmqNoPaid.intent.requested_amount, '7.00');
+  assert.equal(vmqNoPaid.intent.settlement, undefined);
 
   assert.equal(service.registerDevice({ device_id: 'phone-1', name: 'Phone' }).id, 'phone-1');
   rejects(() => service.registerDevice({ device_id: 'bad id' }), 'PAYMENT_DEVICE_INVALID');

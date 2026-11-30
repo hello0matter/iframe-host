@@ -114,12 +114,20 @@ async function main() {
 
     await new Promise(resolve => server.close(resolve));
     const paymentCalls = [];
+    const originCalls = [];
     const paymentService = {
       createIntent(siteId,input,options) { paymentCalls.push({type:'checkout',siteId,input,options}); return {intent:{id:'intent-checkout'},duplicate:false}; },
-      recordVmqPayment(siteId,payload,options) { paymentCalls.push({type:'callback',siteId,payload,options}); return {intent:{id:'intent-callback'},duplicate:false}; },
+      recordVmqPayment(siteId,payload,options) {
+        paymentCalls.push({type:'callback',siteId,payload,options});
+        return {intent:{id:'intent-callback',order_ref:payload.payId,status:'settled',amount:payload.reallyPrice,paid_amount:payload.reallyPrice,requested_amount:payload.price,channel:'wxpay'},duplicate:false,mismatch:false};
+      },
+    };
+    const originRecharge = {
+      enqueue(input) { originCalls.push(input); return {job:{id:'origin-job'}}; },
+      process() { return Promise.resolve(); },
     };
     const checkoutApp = express();
-    mountCallbackRoutes(checkoutApp,{service,adminBase:'/admin',getSites:()=>[site,other],paymentService,
+    mountCallbackRoutes(checkoutApp,{service,adminBase:'/admin',getSites:()=>[site,other],paymentService,originRecharge,
       ensureAuth:(req,res,next)=>req.get('authorization')==='Bearer test' ? next() : res.sendStatus(401)});
     server = checkoutApp.listen(0,'127.0.0.1');
     await new Promise(resolve => server.once('listening',resolve));
@@ -149,6 +157,10 @@ async function main() {
     assert.equal(paid.status,200);
     assert.equal(await paid.text(),'success');
     assert.equal(paymentCalls.some(call => call.type === 'callback' && call.payload.payId === 'order-123' && call.payload.reallyPrice === '1.01'), true);
+    assert.equal(originCalls.length, 1);
+    assert.equal(originCalls[0].amount, '1.01');
+    assert.equal(originCalls[0].paid_amount, '1.01');
+    assert.equal(originCalls[0].requested_amount, '1.00');
     assert.equal((await fetch(publicUrl.replace('/demo?','/missing?'),{redirect:'manual'})).status,404);
     site.externalCallback.enabled = false;
     assert.equal((await fetch(publicUrl,{redirect:'manual'})).status,302);

@@ -183,6 +183,12 @@ function normalizePaymentConfig(raw) {
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function nowIso(now) { return new Date(now()).toISOString(); }
 function amountMatches(a, b) { return Number(a).toFixed(2) === Number(b).toFixed(2); }
+function paidAmountField(source) {
+  for (const key of ['reallyPrice', 'really_price', 'paid_amount', 'paidAmount', 'actualPrice', 'actual_price']) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined && source[key] !== null && String(source[key]).trim() !== '') return key;
+  }
+  return '';
+}
 
 function createPaymentService(options = {}) {
   const stateFile = path.resolve(options.stateFile || path.join(process.cwd(), 'payment-state.json'));
@@ -440,7 +446,11 @@ function createPaymentService(options = {}) {
     if (!config.enabled) throw new PaymentError('PAYMENT_DISABLED', 409);
     const source = payload && typeof payload === 'object' ? payload : {};
     const payId = String(source.payId || source.pay_id || source.order_ref || '').trim();
-    const amount = source.reallyPrice ?? source.really_price ?? source.price ?? source.amount;
+    const paidField = paidAmountField(source);
+    const requestedRaw = source.price ?? source.requested_amount ?? source.requestedAmount;
+    // The requested price is only for audit. A settlement must carry the amount
+    // the customer actually paid; never silently fall back to the requested price.
+    const amount = paidField ? source[paidField] : requestedRaw;
     const paidAt = Number(source.timestamp);
     const paidAtIso = Number.isFinite(paidAt) && paidAt > 0 ? new Date(paidAt).toISOString() : null;
     const normalized = normalizePaymentIntent({
@@ -478,11 +488,47 @@ function createPaymentService(options = {}) {
       created = true;
     }
     if (intent.status === 'settled' || intent.status === 'fulfilled') {
+      if (!intent.paid_amount && paidField) {
+        intent.paid_amount = normalized.amount;
+        intent.paid_amount_source = paidField;
+        if (requestedRaw !== undefined && requestedRaw !== null && String(requestedRaw).trim()) {
+          const requested = Number(requestedRaw);
+          if (Number.isFinite(requested) && requested > 0) intent.requested_amount = requested.toFixed(2);
+        }
+        write();
+      }
       return { intent: clone(intent), duplicate: true, created: false, mismatch: false };
+    }
+    if (!paidField) {
+      intent.status = 'needs_review';
+      intent.paid_amount = '';
+      intent.paid_amount_source = '';
+      if (requestedRaw !== undefined && requestedRaw !== null && String(requestedRaw).trim()) {
+        const requested = Number(requestedRaw);
+        if (Number.isFinite(requested) && requested > 0) intent.requested_amount = requested.toFixed(2);
+      }
+      event(intent, 'paid_amount_missing', {
+        order_ref: normalized.order_ref,
+        requested_amount: intent.requested_amount || '',
+        callback_job_id: options.job_id || '',
+      });
+      write();
+      return { intent: clone(intent), duplicate: false, created, mismatch: true, missing_paid_amount: true };
+    }
+    intent.paid_amount = normalized.amount;
+    intent.paid_amount_source = paidField;
+    if (requestedRaw !== undefined && requestedRaw !== null && String(requestedRaw).trim()) {
+      const requested = Number(requestedRaw);
+      if (Number.isFinite(requested) && requested > 0) intent.requested_amount = requested.toFixed(2);
     }
     if (!amountMatches(normalized.amount, intent.amount)) {
       intent.status = 'needs_review';
-      event(intent, 'settlement_mismatch', { order_ref: normalized.order_ref, amount: normalized.amount });
+      event(intent, 'settlement_mismatch', {
+        order_ref: normalized.order_ref,
+        amount: normalized.amount,
+        paid_amount: normalized.amount,
+        expected_amount: intent.amount,
+      });
       write();
       return { intent: clone(intent), duplicate: false, created, mismatch: true };
     }
@@ -491,10 +537,18 @@ function createPaymentService(options = {}) {
     intent.settlement = {
       order_ref: normalized.order_ref,
       amount: normalized.amount,
+      paid_amount: normalized.amount,
+      paid_amount_source: paidField,
+      requested_amount: intent.requested_amount || '',
       source: String(options.source || 'vmq_callback').slice(0, 80),
       evidence: 'vmq:' + String(source.eventId || source.event_id || '').slice(0, 128),
     };
-    event(intent, 'settled', { order_ref: normalized.order_ref, amount: normalized.amount, callback_job_id: options.job_id || '' });
+    event(intent, 'settled', {
+      order_ref: normalized.order_ref,
+      amount: normalized.amount,
+      paid_amount: normalized.amount,
+      callback_job_id: options.job_id || '',
+    });
     prune();
     write();
     return { intent: clone(intent), duplicate: false, created, mismatch: false };

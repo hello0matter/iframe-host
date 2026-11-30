@@ -118,12 +118,17 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, pa
             type: params.get('type'),
             eventId: params.get('eventId'),
           }, { source: 'vmq_callback', job_id: result.job_id });
+          const paidAmount = recorded && recorded.intent
+            ? (recorded.intent.paid_amount || (recorded.intent.settlement && recorded.intent.settlement.amount) || '')
+            : '';
           if (originRecharge && recorded && !recorded.duplicate && !recorded.mismatch &&
-              recorded.intent.status === 'settled') {
+              recorded.intent.status === 'settled' && paidAmount) {
             const queued = originRecharge.enqueue({
               site_id: req.params.siteId,
               pay_id: recorded.intent.order_ref,
-              amount: recorded.intent.amount,
+              amount: paidAmount,
+              paid_amount: paidAmount,
+              requested_amount: recorded.intent.requested_amount || '',
               channel: recorded.intent.channel,
               vmq_intent_id: recorded.intent.id,
             });

@@ -227,7 +227,9 @@ function createOriginRechargeService(options = {}) {
     });
   }
   function resolveAmount(job, config) {
-    let amount = Number(job.amount);
+    // The customer's actual paid amount is the base. `amount` is only a
+    // compatibility fallback for old jobs created before paid_amount existed.
+    let amount = Number(job.paid_amount || job.amount);
     if (config.amount_mode === 'fixed') amount = Number(config.fixed_amount);
     else amount = amount * config.amount_multiplier;
     if (config.min_amount && amount < Number(config.min_amount)) {
@@ -466,13 +468,17 @@ function createOriginRechargeService(options = {}) {
     load();
     const siteId = String(input.site_id || input.siteId || '').trim();
     const payId = String(input.pay_id || input.payId || '').trim();
-    const amount = Number(input.amount);
+    const requestedAmount = Number(input.requested_amount ?? input.requestedAmount);
+    const paidAmount = Number(input.paid_amount ?? input.paidAmount ?? input.amount);
+    const amount = Number(input.amount ?? paidAmount);
     const site = siteById(siteId);
     if (!site) throw new OriginRechargeError('ORIGIN_SITE_NOT_FOUND', 'Site not found', 404);
     const config = configFor(site);
     if (!config || !config.enabled) return null;
     if (!validPayId(payId)) throw new OriginRechargeError('ORIGIN_PAY_ID_INVALID', 'Invalid payment reference');
-    if (!Number.isFinite(amount) || amount <= 0) throw new OriginRechargeError('ORIGIN_AMOUNT_INVALID', 'Invalid payment amount');
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(paidAmount) || paidAmount <= 0) {
+      throw new OriginRechargeError('ORIGIN_AMOUNT_INVALID', 'Invalid payment amount');
+    }
     const existing = state.jobs.find(job => job.site_id === siteId && job.pay_id === payId);
     if (existing) return { job: clone(existing), duplicate: true };
     const job = {
@@ -481,6 +487,9 @@ function createOriginRechargeService(options = {}) {
       pay_id: payId,
       vmq_intent_id: String(input.vmq_intent_id || input.vmqIntentId || '').slice(0, 64),
       amount: Number(amount).toFixed(2),
+      paid_amount: Number(paidAmount).toFixed(2),
+      requested_amount: Number.isFinite(requestedAmount) && requestedAmount > 0 ? requestedAmount.toFixed(2) : '',
+      amount_source: String(input.amount_source || (input.paid_amount !== undefined || input.paidAmount !== undefined ? 'vmq_paid' : 'manual')).slice(0, 40),
       channel: String(input.channel || 'alipay').slice(0, 40),
       auto_recovery: input.auto_recovery !== false,
       status: 'queued',
@@ -489,7 +498,7 @@ function createOriginRechargeService(options = {}) {
       updated_at: nowIso(now),
       events: [],
     };
-    event(job, 'queued', { amount: job.amount, pay_id: payId });
+    event(job, 'queued', { amount: job.amount, paid_amount: job.paid_amount, requested_amount: job.requested_amount, pay_id: payId });
     state.jobs.unshift(job);
     prune();
     write();

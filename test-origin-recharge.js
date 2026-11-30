@@ -162,6 +162,28 @@ async function main() {
   const fixedCompleted = await fixedOrigin.process(fixedQueued.job.id);
   assert.equal(fixedCompleted.request_amount, '1.00');
 
+  // The origin order must use the customer's actual paid amount, not the
+  // requested price or a stale fallback. The multiplier applies to paid_amount.
+  const paidQueued = origin.enqueue({
+    site_id: 's1', pay_id: 'sub2_TEST_PAID', amount: '9.99',
+    paid_amount: '1.02', requested_amount: '9.99', amount_source: 'vmq_paid',
+  });
+  assert.equal(paidQueued.job.amount, '9.99');
+  assert.equal(paidQueued.job.paid_amount, '1.02');
+  assert.equal(paidQueued.job.requested_amount, '9.99');
+  const paidCompleted = await origin.process(paidQueued.job.id);
+  assert.equal(paidCompleted.request_amount, '1.02');
+
+  const multiplierSite = { ...site, payment: normalizePaymentConfig({
+    ...site.payment,
+    recharge: { ...site.payment.recharge, amount_multiplier: 2 },
+  }) };
+  const multiplierPayment = createPaymentService({ stateFile: path.join(tmp, 'multiplier-payment.json'), getSites: () => [multiplierSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+  const multiplierOrigin = createOriginRechargeService({ stateFile: path.join(tmp, 'multiplier-origin.json'), getSites: () => [multiplierSite], paymentService: multiplierPayment, env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' }, fetchImpl });
+  const multiplierQueued = multiplierOrigin.enqueue({ site_id: 's1', pay_id: 'sub2_TEST_MULTIPLIER', amount: '1.02', paid_amount: '1.02' });
+  const multiplierCompleted = await multiplierOrigin.process(multiplierQueued.job.id);
+  assert.equal(multiplierCompleted.request_amount, '2.04');
+
   // A retry after the QR lookup failed must reuse the origin order instead of
   // creating a second real order at the original site.
   const beforeRetryOrders = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
