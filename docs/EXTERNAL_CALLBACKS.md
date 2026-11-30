@@ -47,7 +47,8 @@
 
 ### 当前生产接入方式（hacket.top）
 
-- VMQ API 由 `vmq.service` 运行在服务器本机 `127.0.0.1:50126`；数据库是 `vmq-postgres` 容器，监听宿主机 `127.0.0.1:5433`。WAR 包位于 `/root/vmq-checkout-stage/vmq.war`，静态页面位于 `/opt/vmq-web/vmq/`。
+- VMQ API 由 `vmq.service` 运行在服务器本机 `127.0.0.1:50126`；数据库是 `vmq-postgres` 容器，监听宿主机 `127.0.0.1:5433`。WAR 包位于 `/opt/iframe-host/vmq-runtime/api/vmq.war`，静态页面位于 `/opt/iframe-host/vmq-runtime/web/vmq/`。
+- VMQ 运行数据统一在 /opt/iframe-host/vmq-runtime/：api/、web/、backups/。systemd 路径覆盖在 /etc/systemd/system/vmq.service.d/50-runtime-path.conf。
 - VMQ 管理后台没有固定默认密码。账号和密码由 `/etc/vmq/vmq.env` 的 `VMQ_ADMIN_USER`、`VMQ_ADMIN_PASSWORD` 决定；生产当前账号是 `admin`，密码是部署时生成的 32 位随机串。查看或修改后重启 `vmq.service`。不要把密码写进文档、截图或聊天。
 - VMQ 管理后台：`https://hacket.top/vmq/login`。收银台页面：`https://hacket.top/vmq/pay?orderId=...&accessToken=...`。这两个地址都由现有 `hacket.top` HTTPS 证书提供，不需要额外域名。
 - Nginx 把 `/vmq/` 指向静态页面，`/vmq-api/` 及 `/createOrder`、`/enQrcode` 等 API 路径指向本机 VMQ API。不要把这些路径暴露成内网 HTTP 地址给顾客。

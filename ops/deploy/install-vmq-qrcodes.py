@@ -17,10 +17,10 @@ from remote import connect, run
 
 SOURCE = ROOT / "ops" / "vmq" / "qrcodes.html"
 TARGETS = [
-    "/opt/vmq-web/vmq/qrcodes/alipay.html",
-    "/opt/vmq-web/vmq/qrcodes/wechat.html",
-    "/opt/vmq-web/vmq/qrcodes/new/alipay.html",
-    "/opt/vmq-web/vmq/qrcodes/new/wechat.html",
+    "/opt/iframe-host/vmq-runtime/web/vmq/qrcodes/alipay.html",
+    "/opt/iframe-host/vmq-runtime/web/vmq/qrcodes/wechat.html",
+    "/opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new/alipay.html",
+    "/opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new/wechat.html",
 ]
 
 
@@ -30,7 +30,7 @@ def main() -> int:
         return 1
     client = connect()
     try:
-        code, out, err = run(client, "mkdir -p /opt/vmq-web/vmq/qrcodes/new")
+        code, out, err = run(client, "mkdir -p /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new")
         if code:
             print(err or out, file=sys.stderr)
             return code
@@ -42,9 +42,9 @@ def main() -> int:
             sftp.close()
         code, out, err = run(
             client,
-            "chown root:root /opt/vmq-web/vmq/qrcodes/*.html /opt/vmq-web/vmq/qrcodes/new/*.html && "
-            "chmod 644 /opt/vmq-web/vmq/qrcodes/*.html /opt/vmq-web/vmq/qrcodes/new/*.html && "
-            "ls -l /opt/vmq-web/vmq/qrcodes /opt/vmq-web/vmq/qrcodes/new",
+            "chown root:root /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/*.html /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new/*.html && "
+            "chmod 644 /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/*.html /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new/*.html && "
+            "ls -l /opt/iframe-host/vmq-runtime/web/vmq/qrcodes /opt/iframe-host/vmq-runtime/web/vmq/qrcodes/new",
         )
         print(out or err, end="")
         return code

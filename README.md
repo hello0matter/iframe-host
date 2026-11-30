@@ -75,6 +75,15 @@ cd vmq-suite/apps/vmq-android
 
 本机测试配置、APK 等产物放在 vmq-suite/.local/、vmq-suite/artifacts/，均不提交。
 
+生产 VMQ 运行时统一放在 /opt/iframe-host/vmq-runtime/：
+
+    web/      管理后台静态文件，nginx root 指向这里
+    api/      vmq.war、static、pay.html、settings.csv、qrcodes.csv
+    backups/  Web 备份和迁移配置备份
+
+部署 iframe-host 时不要把 vmq-runtime/ 删除或覆盖；使用 rsync 时排除该目录。systemd/nginx 配置仍在 /etc，数据库容器 vmq-postgres 不变。
+
+
 ## 生产要点
 
 - Node: `127.0.0.1:3030`，目录 `/opt/iframe-host`

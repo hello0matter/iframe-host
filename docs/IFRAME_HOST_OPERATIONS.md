@@ -427,6 +427,26 @@ python iframe-host/deploy-current-fix.py
 配置：`/etc/iframe-host/config.production.json`  
 服务：`systemctl restart iframe-host`
 
+### VMQ 运行时目录（2026-11-30 已迁移）
+
+生产 VMQ 运行数据统一在 /opt/iframe-host/vmq-runtime/：
+
+    web/      管理后台静态文件，nginx root 指向这里
+    api/      vmq.war、static、pay.html、settings.csv、qrcodes.csv
+    backups/  Web 备份和迁移配置备份
+
+配套系统配置仍在 /etc：
+
+    /etc/systemd/system/vmq.service.d/50-runtime-path.conf
+    /etc/nginx/sites-available/iframe-host.conf
+    /etc/vmq/vmq.env
+
+vmq.service 仍以 root 运行，数据库仍是 Docker 容器 vmq-postgres（127.0.0.1:5433）。
+/opt/iframe-host 目录权限为 701，允许 www-data 穿越读取 web；web 文件为 755/644。
+
+以后部署 iframe-host 时不要对 /opt/iframe-host 使用 rsync --delete 或 git clean -fdx，否则会删除 vmq-runtime。需要同步时排除 vmq-runtime/。
+服务器根分区当前约 99% 使用，部署新 WAR 前先检查磁盘。
+
 ## 历史脚本说明
 
 仓库根目录和 `iframe-host/` 下有很多旧诊断/修复脚本（`check-*.py`、`debug-nginx.py` 等）。

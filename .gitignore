@@ -27,3 +27,6 @@ origin-recharge-state.json.*
 android/**/build/
 android/**/.gradle/
 local.properties
+
+# Production VMQ runtime data under /opt/iframe-host/vmq-runtime/
+vmq-runtime/
