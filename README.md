@@ -44,6 +44,27 @@ python ops\deploy\deploy-yudao-admin.py
 | `docs/IFRAME_HOST_OPERATIONS.md` | 生产架构与运维说明 |
 | `docs/SITE_MONITOR_AND_PAYMENTS.md` | 原站监控与支付捕获说明 |
 | `deploy-current-fix.py` | 一键部署 server + admin |
+| `vmq-suite/` | VMQ Suite 源码：Java API、Next.js 管理后台、Android 监听端 |
+
+## VMQ Suite（本仓库子目录）
+
+VMQ 相关源码统一放在 `vmq-suite/`，不再依赖仓库外的独立目录：
+
+- `vmq-suite/apps/vmq-api`：Spring Boot API（WAR）
+- `vmq-suite/apps/vmq-web`：Next.js 管理后台
+- `vmq-suite/apps/vmq-android`：Android 监听端
+
+常用构建：
+
+```bash
+# API
+cd vmq-suite/apps/vmq-api && mvn -DskipTests package
+cd ../..
+# Web 静态导出（生产 nginx 使用）
+cd vmq-suite/apps/vmq-web && pnpm install && NEXT_OUTPUT=export pnpm build
+```
+
+Android 构建前需要本机 Android SDK；`local.properties` 不提交。
 
 ## 生产要点
 
