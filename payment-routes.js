@@ -107,6 +107,10 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
     try { res.status(201).json({ ok: true, data: service.registerDevice(req.body) }); }
     catch (error) { res.status(error instanceof PaymentError ? error.status : 400).json({ error: error.code || error.message }); }
   });
+  app.get('/__ih/payment/device/selftest', (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.sendFile(path.join(__dirname, 'public', 'device-selftest.html'));
+  });
   app.get('/__ih/payment/device/next', deviceAuth, (req, res) => {
     try {
       const task = service.nextTask(String(req.query.device_id || ''));
@@ -177,10 +181,13 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
         qr_content: qr,
         channel: 'test',
       }, { source: 'admin_test' });
-      const dispatched = service.dispatchIntent(created.intent.id, {
-        execution: 'qr_open_device',
-        device_id: String(req.body?.device_id || '').trim() || undefined,
-      });
+      const dispatchable = ['normalized', 'awaiting_user_approval', 'needs_review'];
+      const dispatched = dispatchable.includes(created.intent.status)
+        ? service.dispatchIntent(created.intent.id, {
+            execution: 'qr_open_device',
+            device_id: String(req.body?.device_id || '').trim() || undefined,
+          })
+        : service.getIntent(created.intent.id);
       res.json({ ok: true, data: dispatched });
     } catch (error) {
       res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });

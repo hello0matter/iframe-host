@@ -17,7 +17,7 @@ FILES = [
     'public/callback-admin.js', 'public/callback-browser.html',
     'site-monitor.js', 'payment-service.js', 'payment-routes.js', 'origin-recharge-service.js', 'cert-issue.js',
     'payment-adapters/index.js', 'payment-adapters/generic.js', 'payment-adapters/xp-pay.js', 'payment-adapters/vmq.js',
-    'public/payment-capture.js', 'docs/SITE_MONITOR_AND_PAYMENTS.md',
+    'public/payment-capture.js', 'public/device-selftest.html', 'docs/SITE_MONITOR_AND_PAYMENTS.md',
     'docs/IFRAME_HOST_OPERATIONS.md', 'docs/EXTERNAL_CALLBACKS.md',
     'docs/PAYMENT_CALLBACK_WORKFLOW_DESIGN.md', 'docs/ANDROID_DEVICE_AGENT.md',
 ]

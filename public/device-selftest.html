@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Pay</title>
+<style>
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f5f9; color: #111; }
+  .bar { display: flex; align-items: center; justify-content: center; height: 56px; font-size: 20px; background: #fff; border-bottom: 1px solid #eee; }
+  .tip { margin: 16px; color: #666; font-size: 14px; }
+  .amount { display: flex; align-items: center; gap: 8px; margin: 24px 16px; padding: 24px 16px; background: #fff; border-radius: 12px; font-size: 30px; }
+  .amount input { flex: 1; border: 0; outline: 0; font-size: 30px; background: transparent; }
+  button { display: block; width: calc(100% - 32px); margin: 32px 16px 0; padding: 18px; border: 0; border-radius: 10px; font-size: 18px; background: #1677ff; color: #fff; }
+  button:disabled { background: #c9d3e0; }
+  #result { margin: 24px 16px; font-size: 20px; color: #16a34a; word-break: break-all; }
+</style>
+</head>
+<body>
+<div class="bar">Pay</div>
+<div class="tip">金额须一字不差（设备助手自测页，不会产生真实扣款）</div>
+<div class="amount"><span>¥</span><input id="amount" type="text" inputmode="decimal" placeholder="Enter amount" autocomplete="off"></div>
+<button id="pay" disabled>Pay</button>
+<div id="result"></div>
+<script>
+  var input = document.getElementById('amount');
+  var pay = document.getElementById('pay');
+  var result = document.getElementById('result');
+  input.addEventListener('input', function () { pay.disabled = input.value.trim() === ''; });
+  pay.addEventListener('click', function () {
+    result.textContent = 'PAID ' + input.value.trim();
+    pay.disabled = true;
+  });
+</script>
+</body>
+</html>

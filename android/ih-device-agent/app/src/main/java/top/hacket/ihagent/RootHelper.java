@@ -41,7 +41,19 @@ public final class RootHelper {
     };
 
     private static final String[] PAY_TARGETS = {
-            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值"
+            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值",
+            "pay", "付款", "支付"
+    };
+
+    /** Placeholders used by third-party cashier pages for the amount field. */
+    private static final String[] AMOUNT_HINTS = {
+            "amount", "金额", "price", "价格"
+    };
+
+    /** Browser chrome inputs (address bar, search box) that are not page fields. */
+    private static final String[] IGNORED_INPUT_IDS = {
+            "url_bar", "omnibox", "search_box", "searchbox", "address_bar", "addressbar",
+            "toolbar", "find_in_page"
     };
 
     private RootHelper() {}
@@ -123,35 +135,50 @@ public final class RootHelper {
         }
         ShellResult focus = sh("dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'; "
                 + "dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity'", 10);
-        if (!focus.output.contains(ALIPAY_PACKAGE)) {
+        boolean alipay = focus.output.contains(ALIPAY_PACKAGE);
+
+        Screen screen = readScreen();
+        if (screen == null) {
+            return new TapResult("ERROR", "uiautomator dump failed");
+        }
+
+        Node amountInput = findAmountInput(screen.nodes);
+        boolean amountShown = amountMatches(screen.text, expectedAmount);
+        boolean payTarget = hasPayTarget(screen.nodes);
+        if (amountInput != null && !alipay && !payTarget) {
+            return new TapResult("NOT_PAYMENT_PAGE", "amount input without a pay button");
+        }
+        if (!alipay && amountInput == null && !(amountShown && findTarget(screen.nodes) != null)) {
             return new TapResult("NOT_FOREGROUND", trim(focus.output, 160));
         }
 
-        String xml = dumpUi();
-        if (xml == null) {
-            return new TapResult("ERROR", "uiautomator dump failed");
-        }
-        Node root;
-        try {
-            root = parse(xml);
-        } catch (Exception error) {
-            return new TapResult("ERROR", "ui parse failed: " + error.getMessage());
-        }
-        if (root == null) return new TapResult("ERROR", "empty ui tree");
-
-        List<Node> nodes = new ArrayList<>();
-        flatten(root, nodes, 0);
-        String pageText = collectText(nodes);
-
-        String auth = findAuth(nodes, pageText);
+        String auth = findAuth(screen.nodes, screen.text);
         if (auth != null) {
             return new TapResult("AUTH_REQUIRED", auth);
         }
-        if (!amountMatches(pageText, expectedAmount)) {
-            return new TapResult("AMOUNT_MISMATCH", "amount=" + expectedAmount + " page=" + trim(pageText, 100));
+
+        boolean typed = false;
+        if (amountInput != null) {
+            if (!amountMatches(textOf(amountInput), expectedAmount)) {
+                typed = fillAmount(amountInput, expectedAmount);
+                if (!typed) {
+                    return new TapResult("TYPE_FAILED", "could not type amount " + expectedAmount);
+                }
+                hideKeyboard();
+                Screen updated = readScreen();
+                if (updated != null) screen = updated;
+                amountInput = findAmountInput(screen.nodes);
+            }
+            if (amountInput == null || !amountMatches(textOf(amountInput), expectedAmount)) {
+                return new TapResult("AMOUNT_MISMATCH",
+                        (typed ? "typed but " : "") + "amount=" + expectedAmount
+                                + " field=" + trim(amountInput == null ? "" : textOf(amountInput), 40));
+            }
+        } else if (!amountMatches(screen.text, expectedAmount)) {
+            return new TapResult("AMOUNT_MISMATCH", "amount=" + expectedAmount + " page=" + trim(screen.text, 100));
         }
 
-        Node target = findTarget(nodes);
+        Node target = findTarget(screen.nodes);
         if (target == null) {
             return new TapResult("NOT_FOUND", "payment button not found");
         }
@@ -164,6 +191,100 @@ public final class RootHelper {
             return new TapResult("ERROR", "input tap failed: " + trim(click.output, 100));
         }
         return new TapResult("CLICKED", "clicked " + textOf(target) + " at " + center[0] + "," + center[1], center[0], center[1]);
+    }
+
+    private static Screen readScreen() {
+        String xml = dumpUi();
+        if (xml == null) return null;
+        Node root;
+        try {
+            root = parse(xml);
+        } catch (Exception error) {
+            return null;
+        }
+        if (root == null) return null;
+        List<Node> nodes = new ArrayList<>();
+        flatten(root, nodes, 0);
+        return new Screen(nodes, collectText(nodes));
+    }
+
+    /**
+     * Find the amount field on a cashier page. Browser chrome inputs (the address
+     * bar is an EditText too) are ignored, and password boxes are never touched.
+     */
+    private static Node findAmountInput(List<Node> nodes) {
+        List<Node> inputs = new ArrayList<>();
+        for (Node node : nodes) {
+            if (!visible(node) || !node.enabled || node.password) continue;
+            String cls = node.cls == null ? "" : node.cls;
+            if (!cls.endsWith("EditText")) continue;
+            if (isBrowserChrome(node)) continue;
+            inputs.add(node);
+        }
+        if (inputs.isEmpty()) return null;
+        for (Node node : inputs) {
+            String id = norm(node.resId == null ? "" : node.resId);
+            for (String hint : AMOUNT_HINTS) {
+                if (id.contains(norm(hint))) return node;
+            }
+        }
+        for (Node node : inputs) {
+            String text = norm(textOf(node));
+            for (String hint : AMOUNT_HINTS) {
+                if (text.contains(norm(hint))) return node;
+            }
+        }
+        if (inputs.size() == 1) return inputs.get(0);
+        for (Node node : inputs) {
+            if (textOf(node).isEmpty()) return node;
+        }
+        return null;
+    }
+
+    private static boolean isBrowserChrome(Node node) {
+        String id = norm(node.resId == null ? "" : node.resId);
+        for (String ignored : IGNORED_INPUT_IDS) {
+            if (id.contains(ignored)) return true;
+        }
+        String text = textOf(node).toLowerCase(Locale.ROOT);
+        return text.startsWith("http://") || text.startsWith("https://");
+    }
+
+    /** Tap the amount field, clear leftovers and type the expected amount. */
+    private static boolean fillAmount(Node input, String expectedAmount) {
+        String amount = expectedAmount == null ? "" : expectedAmount.trim();
+        String digits = amount.replaceAll("[^0-9.]", "");
+        if (digits.isEmpty()) return false;
+        int[] point = center(input);
+        if (point == null) return false;
+        sh("input tap " + point[0] + " " + point[1], 10);
+        sleep(450);
+        sh("input keyevent 123", 5);
+        for (int i = 0; i < 16; i++) {
+            if (!sh("input keyevent 67", 5).ok()) break;
+        }
+        sleep(150);
+        ShellResult typed = sh("input text " + quote(digits), 10);
+        sleep(450);
+        AgentLog.add("填写金额 " + digits + (typed.ok() ? " 已发送" : " 发送失败"));
+        return typed.ok();
+    }
+
+    /** Dismiss the soft keyboard so it cannot cover the pay button. */
+    private static void hideKeyboard() {
+        ShellResult shown = sh("dumpsys input_method 2>/dev/null | grep -E 'mInputShown|mIsInputViewShown'", 8);
+        if (shown.output.contains("mInputShown=true") || shown.output.contains("mIsInputViewShown=true")) {
+            sh("input keyevent 4", 5);
+            sleep(400);
+        }
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String dumpUi() {
@@ -194,6 +315,7 @@ public final class RootHelper {
                 node.text = attr(parser, "text");
                 node.desc = attr(parser, "content-desc");
                 node.cls = attr(parser, "class");
+                node.resId = attr(parser, "resource-id");
                 node.clickable = "true".equals(attr(parser, "clickable"));
                 node.enabled = !"false".equals(attr(parser, "enabled"));
                 node.password = "true".equals(attr(parser, "password"));
@@ -321,6 +443,17 @@ public final class RootHelper {
         return fallback;
     }
 
+    /** Same pay-button words as findTarget, but a disabled button still counts. */
+    private static boolean hasPayTarget(List<Node> nodes) {
+        for (Node node : nodes) {
+            if (!visible(node)) continue;
+            String text = norm(textOf(node));
+            if (text.isEmpty()) continue;
+            if (exactTarget(text) || containsTarget(text)) return true;
+        }
+        return false;
+    }
+
     private static boolean exactTarget(String text) {
         for (String target : PAY_TARGETS) {
             if (text.equals(norm(target))) return true;
@@ -330,7 +463,9 @@ public final class RootHelper {
 
     private static boolean containsTarget(String text) {
         for (String target : PAY_TARGETS) {
-            if (text.contains(norm(target))) return true;
+            String value = norm(target);
+            if ("pay".equals(value) || "付款".equals(value) || "支付".equals(value)) continue;
+            if (text.contains(value)) return true;
         }
         return false;
     }
@@ -355,6 +490,16 @@ public final class RootHelper {
         String text = node.text == null ? "" : node.text.trim();
         if (!text.isEmpty()) return text;
         return node.desc == null ? "" : node.desc.trim();
+    }
+
+    private static final class Screen {
+        final List<Node> nodes;
+        final String text;
+
+        Screen(List<Node> nodes, String text) {
+            this.nodes = nodes;
+            this.text = text;
+        }
     }
 
     private static String norm(String text) {
@@ -463,6 +608,7 @@ public final class RootHelper {
         String text = "";
         String desc = "";
         String cls = "";
+        String resId = "";
         boolean clickable;
         boolean enabled = true;
         boolean password;

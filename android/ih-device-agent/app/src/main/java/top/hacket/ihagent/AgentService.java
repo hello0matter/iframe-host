@@ -178,6 +178,7 @@ public class AgentService extends Service {
         AgentState.launchedAt = System.currentTimeMillis();
         AgentState.confirmUntil = System.currentTimeMillis() + 120000L;
         AgentState.confirmClicked = false;
+        AgentState.currentAmount = amount.trim();
 
         try {
             AlipayHelper.launch(this, uri);
@@ -220,8 +221,21 @@ public class AgentService extends Service {
     }
 
     private void scheduleRootTap(String taskId, String amount) {
-        if (!rootTapping.compareAndSet(false, true)) return;
         new Thread(() -> {
+            boolean acquired = false;
+            for (int i = 0; i < 25 && running; i++) {
+                if (rootTapping.compareAndSet(false, true)) {
+                    acquired = true;
+                    break;
+                }
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (!acquired) return;
             try {
                 Thread.sleep(2500);
                 String lastState = "";

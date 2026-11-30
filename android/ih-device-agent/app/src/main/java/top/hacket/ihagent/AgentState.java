@@ -6,6 +6,7 @@ public final class AgentState {
     public static volatile long confirmUntil = 0L;
     public static volatile long launchedAt = 0L;
     public static volatile boolean confirmClicked = false;
+    public static volatile String currentAmount = "";
 
     private AgentState() {}
 }
