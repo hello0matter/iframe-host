@@ -177,6 +177,10 @@ APK 构建产物：
 - 只在任务打开后 120 秒内尝试
 - 匹配“立即付款 / 确认付款 / 确认支付 / 立即支付 / 去支付 / 确认转账 / 立即充值 / Pay / Instant Pay / Pay now / Confirm payment”
 - 支付宝英文界面会先弹 “Continue to pay”（继续支付），这一步会自动点掉，再回到付款页
+- 点完 “Continue to pay” 后，支付宝可能再弹一个 **“Cancel this payment? / Only one step away from completing the payment.”** 的二次确认框。这不是付款失败，也不是点错了，而是支付宝在问“你确定不取消这笔吗？”
+- 助手会点这个框里的 **“Continue to pay”**（继续付款），绝不会点 **Cancel**；最多连续穿过 3 轮对话框，回到带金额的付款页后再点 “Instant Pay / 立即付款”
+- 如果 3 轮后仍停在对话框，助手会停下来等下一次轮询（状态 `RESUME_PENDING`），不会瞎点
+- 无障碍点击 “Pay / 付款 / 支付” 这类提交订单的按钮后，助手不会马上收工，而是继续盯着页面，专门等上面那个取消确认框出现
 - 同一个按钮 3 秒内不重复点
 - 默认关闭，需要在手机上勾选“自动点击”
 

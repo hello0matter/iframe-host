@@ -16,6 +16,16 @@ public class AutoConfirmService extends AccessibilityService {
             "pay", "instant pay", "pay now", "confirm payment", "confirm pay"
     };
 
+    /**
+     * Labels that finish the payment. A bare "Pay"/"付款"/"支付" only submits the
+     * order and Alipay may follow with a "Cancel this payment?" sheet, so it must
+     * not stop the watcher.
+     */
+    private static final String[] FINAL_TARGETS = {
+            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值",
+            "instant pay", "pay now", "confirm payment", "confirm pay"
+    };
+
     private static final String[] RESUME_TARGETS = {
             "continue to pay", "继续支付", "继续付款"
     };
@@ -64,8 +74,10 @@ public class AutoConfirmService extends AccessibilityService {
                     lastClickText = text;
                     AgentLog.add("无障碍点击[" + text + "] " + (clicked ? "成功" : "失败"));
                     if (clicked) {
-                        AgentState.confirmClicked = true;
                         AgentService.reportFromAccessibility(this, "user_confirmed", "accessibility clicked: " + text);
+                        // Keep watching after a generic "Pay": Alipay may still show
+                        // its "Cancel this payment?" sheet before the final button.
+                        if (isFinalTarget(text)) AgentState.confirmClicked = true;
                     }
                 }
                 if (clickable != node) clickable.recycle();
@@ -110,6 +122,14 @@ public class AutoConfirmService extends AccessibilityService {
             boolean clicked = clickResume(child);
             child.recycle();
             if (clicked) return true;
+        }
+        return false;
+    }
+
+    private boolean isFinalTarget(String text) {
+        String value = text.replace(" ", "").toLowerCase(Locale.ROOT);
+        for (String target : FINAL_TARGETS) {
+            if (value.equals(target.replace(" ", ""))) return true;
         }
         return false;
     }

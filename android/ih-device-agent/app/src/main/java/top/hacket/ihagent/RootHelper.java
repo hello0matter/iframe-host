@@ -150,16 +150,27 @@ public final class RootHelper {
             return new TapResult("ERROR", "uiautomator dump failed");
         }
 
-        if (!amountMatches(screen.text, expectedAmount)) {
+        // Alipay reopens a pending order with a "Continue to pay" sheet and then
+        // asks "Cancel this payment?" before the cashier appears again. Both
+        // dialogs offer the same "Continue to pay" choice, so walk through them
+        // instead of stopping on a page that no longer shows the amount.
+        int resumeClicks = 0;
+        while (resumeClicks < 3) {
+            if (amountMatches(screen.text, expectedAmount) && findTarget(screen.nodes) != null) break;
             Node resume = findResumeTarget(screen.nodes);
             int[] point = center(resume);
-            if (point != null) {
-                AgentLog.add("检测到续付对话框，点击继续支付");
-                sh("input tap " + point[0] + " " + point[1], 10);
-                sleep(1800);
-                Screen resumed = readScreen();
-                if (resumed != null) screen = resumed;
-            }
+            if (point == null) break;
+            AgentLog.add("检测到续付/二次确认对话框，点击继续支付");
+            sh("input tap " + point[0] + " " + point[1], 10);
+            resumeClicks++;
+            sleep(1800);
+            Screen resumed = readScreen();
+            if (resumed == null) break;
+            screen = resumed;
+        }
+        if (!amountMatches(screen.text, expectedAmount)
+                && (findResumeTarget(screen.nodes) != null || isCancelDialog(screen.text))) {
+            return new TapResult("RESUME_PENDING", "waiting on payment dialog: " + trim(screen.text, 80));
         }
 
         Node amountInput = findAmountInput(screen.nodes);
@@ -467,6 +478,19 @@ public final class RootHelper {
             if (fallback == null) fallback = node;
         }
         return fallback;
+    }
+
+    /** Alipay's "Cancel this payment?" sheet; it must never be answered with Cancel. */
+    private static boolean isCancelDialog(String pageText) {
+        String value = norm(pageText);
+        String[] markers = {
+                "cancel this payment", "only one step away",
+                "取消这笔支付", "仅一步之遥"
+        };
+        for (String marker : markers) {
+            if (value.contains(norm(marker))) return true;
+        }
+        return false;
     }
 
     private static Node findResumeTarget(List<Node> nodes) {
