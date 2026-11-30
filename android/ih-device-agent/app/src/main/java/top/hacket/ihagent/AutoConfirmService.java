@@ -12,7 +12,12 @@ import java.util.Locale;
 
 public class AutoConfirmService extends AccessibilityService {
     private static final String[] TARGETS = {
-            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值", "pay"
+            "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值",
+            "pay", "instant pay", "pay now", "confirm payment", "confirm pay"
+    };
+
+    private static final String[] RESUME_TARGETS = {
+            "continue to pay", "继续支付", "继续付款"
     };
 
     private long lastClickAt = 0L;
@@ -37,6 +42,7 @@ public class AutoConfirmService extends AccessibilityService {
             }
             boolean amountVisible = !AgentState.currentAmount.isEmpty()
                     && hasAmount(root, 0, amountVariants(AgentState.currentAmount));
+            if (!amountVisible && clickResume(root)) return;
             scan(root, 0, new int[]{0}, amountVisible);
         } finally {
             root.recycle();
@@ -79,6 +85,33 @@ public class AutoConfirmService extends AccessibilityService {
         CharSequence text = node.getText();
         if (text == null || text.length() == 0) text = node.getContentDescription();
         return text == null ? "" : text.toString().trim();
+    }
+
+    /** Alipay's "Continue to pay" dialog only reopens the pending order. */
+    private boolean clickResume(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        String text = textOf(node);
+        if (!text.isEmpty()) {
+            String value = text.replace(" ", "").toLowerCase(Locale.ROOT);
+            for (String target : RESUME_TARGETS) {
+                if (value.equals(target.replace(" ", ""))) {
+                    AccessibilityNodeInfo clickable = findClickable(node, 0);
+                    boolean clicked = clickable != null
+                            && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    if (clickable != null) clickable.recycle();
+                    AgentLog.add("无障碍点击续付 " + (clicked ? "成功" : "失败"));
+                    return clicked;
+                }
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            boolean clicked = clickResume(child);
+            child.recycle();
+            if (clicked) return true;
+        }
+        return false;
     }
 
     private boolean matches(String text) {

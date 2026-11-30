@@ -37,12 +37,20 @@ public final class RootHelper {
             "支付密码", "请输入密码", "输入密码", "银行卡密码",
             "指纹", "面容", "人脸", "刷脸", "生物识别",
             "安全验证", "身份验证", "验证身份", "短信验证", "验证码",
-            "风控", "风险提示", "数字证书", "安全控件"
+            "风控", "风险提示", "数字证书", "安全控件",
+            "password", "passcode", "fingerprint", "face id", "face recognition",
+            "biometric", "verification code", "verification", "authenticate"
     };
 
     private static final String[] PAY_TARGETS = {
             "立即付款", "确认付款", "确认支付", "立即支付", "去支付", "确认转账", "立即充值",
-            "pay", "付款", "支付"
+            "pay", "付款", "支付",
+            "instant pay", "pay now", "confirm payment", "confirm pay"
+    };
+
+    /** Alipay asks this before reopening a pending order; it is not the payment itself. */
+    private static final String[] RESUME_TARGETS = {
+            "continue to pay", "继续支付", "继续付款"
     };
 
     /** Placeholders used by third-party cashier pages for the amount field. */
@@ -142,6 +150,18 @@ public final class RootHelper {
             return new TapResult("ERROR", "uiautomator dump failed");
         }
 
+        if (!amountMatches(screen.text, expectedAmount)) {
+            Node resume = findResumeTarget(screen.nodes);
+            int[] point = center(resume);
+            if (point != null) {
+                AgentLog.add("检测到续付对话框，点击继续支付");
+                sh("input tap " + point[0] + " " + point[1], 10);
+                sleep(1800);
+                Screen resumed = readScreen();
+                if (resumed != null) screen = resumed;
+            }
+        }
+
         Node amountInput = findAmountInput(screen.nodes);
         boolean amountShown = amountMatches(screen.text, expectedAmount);
         boolean payTarget = hasPayTarget(screen.nodes);
@@ -158,27 +178,33 @@ public final class RootHelper {
         }
 
         boolean typed = false;
-        if (amountInput != null) {
-            if (!amountMatches(textOf(amountInput), expectedAmount)) {
-                typed = fillAmount(amountInput, expectedAmount);
-                if (!typed) {
-                    return new TapResult("TYPE_FAILED", "could not type amount " + expectedAmount);
-                }
-                hideKeyboard();
-                Screen updated = readScreen();
-                if (updated != null) screen = updated;
-                amountInput = findAmountInput(screen.nodes);
+        // A visible amount plus a tappable button is enough: Alipay shows the
+        // amount in a sheet while an unrelated (hidden) input sits behind it.
+        Node target = findTarget(screen.nodes);
+        boolean needFill = amountInput != null && (!amountShown || target == null);
+        if (needFill) {
+            typed = fillAmount(amountInput, expectedAmount);
+            if (!typed) {
+                return new TapResult("TYPE_FAILED", "could not type amount " + expectedAmount);
             }
-            if (amountInput == null || !amountMatches(textOf(amountInput), expectedAmount)) {
-                return new TapResult("AMOUNT_MISMATCH",
-                        (typed ? "typed but " : "") + "amount=" + expectedAmount
-                                + " field=" + trim(amountInput == null ? "" : textOf(amountInput), 40));
+            hideKeyboard();
+            Screen updated = readScreen();
+            if (updated != null) screen = updated;
+            amountInput = findAmountInput(screen.nodes);
+            amountShown = amountMatches(screen.text, expectedAmount);
+            if (!amountShown && amountInput != null) {
+                amountShown = amountMatches(textOf(amountInput), expectedAmount);
             }
-        } else if (!amountMatches(screen.text, expectedAmount)) {
-            return new TapResult("AMOUNT_MISMATCH", "amount=" + expectedAmount + " page=" + trim(screen.text, 100));
+            target = findTarget(screen.nodes);
         }
 
-        Node target = findTarget(screen.nodes);
+        if (!amountShown) {
+            return new TapResult("AMOUNT_MISMATCH",
+                    (typed ? "typed but " : "") + "amount=" + expectedAmount
+                            + " field=" + trim(amountInput == null ? "" : textOf(amountInput), 40)
+                            + " page=" + trim(screen.text, 80));
+        }
+
         if (target == null) {
             return new TapResult("NOT_FOUND", "payment button not found");
         }
@@ -441,6 +467,18 @@ public final class RootHelper {
             if (fallback == null) fallback = node;
         }
         return fallback;
+    }
+
+    private static Node findResumeTarget(List<Node> nodes) {
+        for (Node node : nodes) {
+            if (!visible(node) || !node.enabled) continue;
+            String text = norm(textOf(node));
+            if (text.isEmpty()) continue;
+            for (String target : RESUME_TARGETS) {
+                if (text.equals(norm(target))) return node;
+            }
+        }
+        return null;
     }
 
     /** Same pay-button words as findTarget, but a disabled button still counts. */
