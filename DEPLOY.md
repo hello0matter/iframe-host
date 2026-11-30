@@ -100,32 +100,45 @@ APK 属于构建产物，不入库。
 5. 不要提交 `ops/.env`、`config.json`、`config.production.json`、任何密钥或 token。
 6. 生产环境不要停 `iframe-host`、`nginx`、`ssh`、`vmq`、`mariadb`、`redis-server`、`docker`，除非明确要维护。
 
-## 5. 磁盘现状（2026-11-30 盘点）
+## 5. 磁盘现状（2026-11-30 清理后）
 
-根分区 9.7G，已用 9.1G，剩余约 138M（99%）。这是目前最大的风险，部署新 WAR 前必须先腾空间。
+根分区 9.7G，已用 7.3G，可用 2.0G（80%）。清理前只剩 137M，已恢复到安全水位。
 
-| 位置 | 大小 | 是什么 | 处理建议 |
+### 已清理（2026-11-30）
+
+| 项目 | 释放 | 说明 |
+| --- | --- | --- |
+| `/usr/local/collaborator` | 约 803M | Burp Collaborator 整个目录，当时无进程 |
+| `/root/iframe-host-backups` | 328M | 11/18 前后的旧后台备份 |
+| 旧 WAR | 约 108M | `vmq.war.pre-windowfix`、`vmq.war.rollback-20261130` |
+| apt 缓存 | 约 257M | `apt-get clean` + 清空 `/var/lib/apt/lists` |
+| journal | 127M | 压到 50M |
+| Docker 容器日志 | 约 210M | postgres、new-api、sub2api、redis、cli-proxy-api |
+| `cpaproxy-monitor` | - | 停用并删除 systemd unit（目录 `/root/cpaproxy` 仍在） |
+
+### 当前主要占用
+
+| 位置 | 大小 | 说明 | 建议 |
 | --- | --- | --- | --- |
-| `/swapfile` | 2.0G | 1G 内存机器的交换文件，当前已用 826M | 不要动 |
-| `/var/lib/containerd` | 1.4G | Docker 镜像层，5 个镜像全部在用 | 不要动 |
-| `/var/lib/docker/rootfs` | 1.2G | 镜像层的挂载视图，和 containerd 重复计数 | 不是额外占用 |
-| `/usr/local/collaborator` | 803M | Burp Collaborator（jar 650M + nohup.out 160M + run.log 28M），当前没有进程 | 日志可清约 188M；不用可整目录删 |
-| `/root/iframe-host-backups` | 328M | 11 月 18 日前后改后台时的旧备份 | 确认后可删 |
-| `/var/lib/mysql` | 275M | MariaDB 数据（若依 yudao 相关，服务已停） | 确认不用后可清 |
-| `/var/lib/docker/containers` | 240M | 容器日志：postgres 128M、new-api 57M、sub2api 15M | 可安全截断约 210M |
-| `/var/log` | 217M | journal 175M、letsencrypt 31M、nginx 6.6M | journal 压到 50M 省约 125M |
-| `/opt/iframe-host` | 194M | 生产程序；其中 `vmq-runtime` 177M | 两个旧 WAR 各 54M，可删约 108M |
-| `/var/lib/apt/lists` | 164M | apt 索引缓存 | `apt clean` 可省约 160M |
-| `/root/cpaproxy` | 162M | paykit / sub2api 旧目录，服务已停 | 确认后可删 |
+| `/swapfile` | 2.0G | 1G 内存机器的交换文件 | 不要动 |
+| `/var/lib/containerd` | 1.4G | Docker 镜像层，5 个镜像都在用 | 不要动 |
+| `/var/lib/docker` | 1.5G | 含挂载视图，部分与 containerd 重复计数 | 不要动 |
+| `/var/lib/mysql` | 275M | MariaDB 数据（yudao 相关，服务已停） | 确认不用后可清 |
+| `/root/cpaproxy` | 162M | paykit / sub2api 旧目录，paykit 服务已停 | 确认后可删 |
 | `/opt/yudao` | 159M | 若依 jar，服务已停 | 确认后可删 |
-| `/var/cache/apt` | 93M | 安装包缓存 | `apt clean` 一并清理 |
+| `/var/log` | 90M | journal + nginx + letsencrypt | 定期 vacuum |
 | `/opt/ai-gateway` | 88M | new-api / cli-proxy-api 正在运行 | 不要动 |
-| `/opt/jinrong` | 82M | 金融面板，服务已停 | 确认后可删 |
+| `/opt/iframe-host` | 86M | 生产程序 + `vmq-runtime` | 不要动 |
+| `/opt/jinrong` | 82M | 金融面板，服务已停但开机自启 | 确认后可删 |
 | `/opt/yudao-admin-vue` | 55M | 管理前端构建产物 | 和 yudao 一起决定 |
 | `/opt/card_server` | 26M | 卡密服务，服务已停 | 确认后可删 |
 
-低风险可回收合计约 1.1G（apt + journal + 容器日志 + collaborator 日志 + 旧 WAR + 旧备份），足够恢复到约 12% 空闲。
-涉及业务数据的目录（MariaDB、cpaproxy、yudao、jinrong、card_server）必须人工确认后再删。
+### 后续维护
+
+- Docker 仍未配置日志轮转，日志会继续增长。建议加 `/etc/docker/daemon.json`：
+  `{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}`，然后重启 Docker（会短暂影响容器）。
+- 每次发布 WAR 前先看 `df -h /`，低于 500M 就先清理。
+- `journalctl --vacuum-size=50M` 可以随时执行，只删旧日志。
 
 ## 6. 常用排查
 
