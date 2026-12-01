@@ -6,6 +6,9 @@ import android.util.Xml;
 import org.xmlpull.v1.XmlPullParser;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.math.BigDecimal;
@@ -127,10 +130,112 @@ public final class RootHelper {
         ShellResult whitelist = sh("dumpsys deviceidle whitelist +" + pkg, 10);
         sh("cmd deviceidle whitelist +" + pkg, 10);
         report.append(whitelist.ok() ? "电池优化: 已忽略\n" : "电池优化: 请在系统设置中手动关闭\n");
+        report.append(installBootScript(context)).append('\n');
 
         String summary = report.toString().trim();
         lastSummary = summary;
         return summary;
+    }
+
+    private static final String BOOT_SCRIPT_PREFS = "ih_agent_root";
+    private static final String BOOT_SCRIPT_VERSION = "boot_script_version";
+
+    /**
+     * Writes android/root/ih-agents.sh into /data/adb/service.d so Magisk/KernelSU
+     * runs it on every boot. This is a boot script, not a Magisk module: no module
+     * folder, no module.prop, nothing to flash.
+     */
+    public static String installBootScript(Context context) {
+        if (!isRootAvailable()) {
+            lastSummary = "开机脚本: Root 不可用，跳过";
+            return lastSummary;
+        }
+        try {
+            String script = readAsset(context, "ih-agents.sh");
+            if (script == null || script.trim().isEmpty()) {
+                lastSummary = "开机脚本: 内置脚本为空";
+                return lastSummary;
+            }
+            script = script.replace("VMQ_PKG=\"com.vone.vmq.httptest\"",
+                    "VMQ_PKG=\"" + detectVmqPackage(context) + "\"");
+            script = script.replace("AGENT_PKG=\"top.hacket.ihagent\"",
+                    "AGENT_PKG=\"" + context.getPackageName() + "\"");
+
+            File dir = new File(context.getFilesDir(), "root");
+            if (!dir.exists() && !dir.mkdirs()) {
+                lastSummary = "开机脚本: 无法创建临时目录";
+                return lastSummary;
+            }
+            File file = new File(dir, "ih-agents.sh");
+            try (FileWriter writer = new FileWriter(file, false)) {
+                writer.write(script);
+            }
+            String command = "mkdir -p /data/adb/service.d"
+                    + " && cp " + quote(file.getAbsolutePath()) + " /data/adb/service.d/ih-agents.sh"
+                    + " && chmod 755 /data/adb/service.d/ih-agents.sh"
+                    + " && chown root:root /data/adb/service.d/ih-agents.sh"
+                    + " && ls -l /data/adb/service.d/ih-agents.sh";
+            ShellResult result = sh(command, 20);
+            if (!result.ok()) {
+                lastSummary = "开机脚本: 写入失败 " + trim(result.output, 160);
+                return lastSummary;
+            }
+            int version = 0;
+            try {
+                version = context.getPackageManager()
+                        .getPackageInfo(context.getPackageName(), 0).versionCode;
+            } catch (Exception ignored) {
+            }
+            context.getSharedPreferences(BOOT_SCRIPT_PREFS, Context.MODE_PRIVATE)
+                    .edit().putInt(BOOT_SCRIPT_VERSION, version).apply();
+            lastSummary = "开机脚本: 已写入 /data/adb/service.d/ih-agents.sh";
+            return lastSummary;
+        } catch (Exception error) {
+            lastSummary = "开机脚本: 异常 " + error.getMessage();
+            return lastSummary;
+        }
+    }
+
+    /** Called on app start: rewrites the boot script only when the app version changed. */
+    public static String installBootScriptIfNeeded(Context context) {
+        int version = 0;
+        try {
+            version = context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0).versionCode;
+        } catch (Exception ignored) {
+        }
+        int installed = context.getSharedPreferences(BOOT_SCRIPT_PREFS, Context.MODE_PRIVATE)
+                .getInt(BOOT_SCRIPT_VERSION, -1);
+        if (version > 0 && installed == version) {
+            return "开机脚本: 已是当前版本";
+        }
+        return installBootScript(context);
+    }
+
+    private static String detectVmqPackage(Context context) {
+        String[] candidates = {"com.vone.vmq.httptest", "com.vone.vmq"};
+        for (String candidate : candidates) {
+            try {
+                context.getPackageManager().getPackageInfo(candidate, 0);
+                return candidate;
+            } catch (Exception ignored) {
+            }
+        }
+        return candidates[0];
+    }
+
+    private static String readAsset(Context context, String name) {
+        try (InputStream input = context.getAssets().open(name);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(input))) {
+            StringBuilder text = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                text.append(line).append('\n');
+            }
+            return text.toString();
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     /**

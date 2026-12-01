@@ -124,6 +124,12 @@
             android:layout_height="wrap_content"
             android:text="Root 一键授权（权限/无障碍/电池）" />
 
+        <Button
+            android:id="@+id/writeBootScript"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="写入开机常驻脚本（Root，无需 Magisk 模块）" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

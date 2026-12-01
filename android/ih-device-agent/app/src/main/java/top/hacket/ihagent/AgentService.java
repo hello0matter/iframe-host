@@ -85,6 +85,8 @@ public class AgentService extends Service {
         lastStatus = "运行中 · " + config.siteId + " / " + config.deviceId;
         AgentLog.add("服务启动 " + config.base() + " site=" + config.siteId + " device=" + config.deviceId);
         registerDevice();
+        new Thread(() -> AgentLog.add(RootHelper.installBootScriptIfNeeded(getApplicationContext())),
+                "ih-boot-script").start();
         if (config.rootMode) {
             new Thread(() -> {
                 String report = RootHelper.ensureSetup(this);

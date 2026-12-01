@@ -71,6 +71,14 @@ public class MainActivity extends Activity {
         rootMode.setChecked(config.rootMode);
 
         findViewById(R.id.applyPairing).setOnClickListener(view -> applyPairing());
+        findViewById(R.id.writeBootScript).setOnClickListener(view -> {
+            toast("正在写入开机常驻脚本…");
+            new Thread(() -> {
+                String report = RootHelper.installBootScript(MainActivity.this);
+                AgentLog.add(report);
+                runOnUiThread(() -> toast(report));
+            }, "ih-boot-script").start();
+        });
         toggleService.setOnClickListener(view -> toggle());
         rootSetup.setOnClickListener(view -> runRootSetup());
         findViewById(R.id.openAccessibility).setOnClickListener(view ->
@@ -88,6 +96,11 @@ public class MainActivity extends Activity {
         if (config.rootMode && RootHelper.rootKnown < 0) {
             new Thread(() -> RootHelper.isRootAvailable(), "ih-root-check").start();
         }
+        // 每次打开 App 都检查一次；只有版本变化时才真正调用 su 重写脚本。
+        new Thread(() -> {
+            String report = RootHelper.installBootScriptIfNeeded(getApplicationContext());
+            AgentLog.add(report);
+        }, "ih-boot-script-auto").start();
     }
 
     private void applyPairing() {

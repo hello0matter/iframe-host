@@ -271,15 +271,29 @@ Root 模式不会：
 
 两个 App 都必须“一直活着”，否则会漏单。这里有两层保险：系统自己的前台服务/开机广播，以及 Root 常驻脚本。
 
-### 10.1 Root 常驻脚本
+### 10.1 Root 常驻脚本（App 自动写入，不用刷模块）
 
-脚本位置：`android/root/ih-agents.sh`。安装到手机（Magisk / KernelSU 通用）：
+这里用的是 `/data/adb/service.d/` 开机脚本，**不是 Magisk 模块**：没有模块目录、没有 module.prop、也不需要打包刷入。Magisk / KernelSU / APatch 都会在开机时执行这个目录里的 `.sh`。
+
+正常用法：**打开一次 IH 支付助手**，它会自动把脚本写到：
+
+    /data/adb/service.d/ih-agents.sh
+
+如果自动写入没触发，也可以在 IH 支付助手界面点 **「写入开机常驻脚本（Root，无需 Magisk 模块）」**。首次会弹一次 Root 授权，允许即可。
+
+脚本源文件在 `android/root/ih-agents.sh`，App 构建时会把它打进 APK 的 assets，运行时再复制到手机。写入成功时 App 日志会显示：
+
+    开机脚本: 已写入 /data/adb/service.d/ih-agents.sh
+
+手工兜底（一般不需要）：
 
     adb push android/root/ih-agents.sh /data/local/tmp/ih-agents.sh
     adb shell su -c "cp /data/local/tmp/ih-agents.sh /data/adb/service.d/ih-agents.sh"
     adb shell su -c "chmod 755 /data/adb/service.d/ih-agents.sh"
 
-之后每次开机，Magisk 会自动执行它，做三件事：
+脚本会自动识别手机上装的是 `com.vone.vmq.httptest` 还是 `com.vone.vmq`，不需要手改包名。
+
+之后每次开机，脚本会自动执行，做三件事：
 
 1. 检查 V免签监控端进程，不在就重新拉起；
 2. 检查 IH 支付助手进程，不在就重新拉起；
