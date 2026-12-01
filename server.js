@@ -17,6 +17,7 @@ const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monit
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
 const { createOriginRechargeService } = require('./origin-recharge-service');
+const { getJsonPath, setJsonPath, isWildcardPath, applyJsonPath } = require('./json-path');
 const { spawnSync } = require("child_process");
 const certIssue = require('./cert-issue');
 
@@ -734,36 +735,6 @@ function serializeResponseRules(rules) {
   }));
 }
 
-function splitJsonPath(path) {
-  return String(path).replace(/\[(\d+)\]/g, ".$1").split(".").filter(part => part !== "");
-}
-
-function getJsonPath(root, path) {
-  let current = root;
-  for (const part of splitJsonPath(path)) {
-    if (current === null || current === undefined) return undefined;
-    if (typeof current !== "object") return undefined;
-    current = current[part];
-  }
-  return current;
-}
-
-function setJsonPath(root, path, value) {
-  const parts = splitJsonPath(path);
-  if (!parts.length) return false;
-  let current = root;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const part = parts[i];
-    const next = parts[i + 1];
-    if (current[part] === null || typeof current[part] !== "object") {
-      current[part] = /^\d+$/.test(next) ? [] : {};
-    }
-    current = current[part];
-  }
-  current[parts[parts.length - 1]] = value;
-  return true;
-}
-
 function buildScriptRequest(req, parsed, upstreamUrl) {
   return {
     method: req.method,
@@ -849,6 +820,22 @@ function applyResponseBodyRules(text, contentType, rules, site, context) {
     try { data = JSON.parse(output); } catch { data = undefined; }
     if (data !== undefined) {
       for (const rule of jsonRules) {
+        if (isWildcardPath(rule.key)) {
+          // Arrays: run the script once per matched element, e.g. data.items[*].pay_amount
+          try {
+            applyJsonPath(data, rule.key, current => {
+              try {
+                return runResponseValueScript(site, rule, current, context);
+              } catch (e) {
+                logRuleDebug(site, rule, "error");
+                return undefined;
+              }
+            });
+          } catch (e) {
+            logRuleDebug(site, rule, "error");
+          }
+          continue;
+        }
         let value;
         try {
           value = runResponseValueScript(site, rule, getJsonPath(data, rule.key), context);

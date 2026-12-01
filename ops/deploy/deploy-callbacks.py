@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'ops' / 'lib'))
 from remote import connect, run
 
 FILES = [
-    'server.js', 'api-proxy.js', 'captcha-service.js', 'callback-service.js',
+    'server.js', 'json-path.js', 'api-proxy.js', 'captcha-service.js', 'callback-service.js',
     'callback-routes.js', 'callback-script-worker.js', 'check-config.js',
     'package.json', 'package-lock.json', 'public/admin.html', 'public/captcha-client.js',
     'public/callback-admin.js', 'public/callback-browser.html',

@@ -206,6 +206,7 @@ API 分支转发方法、查询参数、Authorization、内容编码和正文，
 - 示例二：请求 → 请求头，键填 `x-client`，脚本填 `return "my-proxy";`。Cookie 可以通过请求头 `cookie` 修改；不会写回浏览器 Cookie。
 - 示例三：请求 → JSON 正文键，键填 `options.language`，脚本填 `return "zh-CN";`。JSON 保留返回值类型。
 - 示例四：响应 → JSON 正文键，键填 `data.balance`，脚本填 `return Number((Number(value) * 1.5).toFixed(2));`。这只修改代理显示，不改变上游余额或扣费。
+- 示例五：响应 → JSON 数组，键填 `data.items[*].pay_amount`，脚本填 `return Number((Number(value) * 1.2).toFixed(2));`。列表里每个元素都会各执行一次脚本；`data.items[].pay_amount` 与 `data.items[*].pay_amount` 等价，开头的 `$.` 可省略。
 - 请求阶段 `response === null`；`request` 提供当前转发 URL、查询串、请求头和 Cookie；缓冲正文时也提供当前 `request.body`。修改必须通过 `return` 返回值，仅修改上下文对象不会改变真实请求。脚本没有 `fetch`、DOM 或 `window`，不支持异步动作。
 - 无正文请求（没有 Transfer-Encoding，且 Content-Length 缺省或为 0）跳过正文规则，不要求 Content-Type，也不会凭空生成 JSON；请求头和查询参数规则仍然执行。例如取消订单的空 POST 不应被正文规则拦成 415。
 - 普通文本 URL 匹配是“包含”，`/api/v1/payment/orders` 也会命中 `/api/v1/payment/orders/123/cancel`。只修改创建订单接口时，请选择正则并填写 `^/api/v1/payment/orders/?(?:\?.*)?$`，不要带 `/666` 前缀；取消等子路径不匹配。浏览器 Network / 本机 Burp 看到的是改写前的浏览器请求，不代表上游收到的值。
@@ -218,7 +219,7 @@ API 分支转发方法、查询参数、Authorization、内容编码和正文，
 - 每个站点可在「编辑站点 → Request / response value scripts / 请求 / 响应键值脚本」中单独添加多条规则，规则按顺序执行；每条规则都可以独立启用或关闭。
 - 规则按上游响应 URL 与请求路径匹配（普通文本或正则，与 URL 拦截脚本使用同一套匹配方式）。只有命中的 URL 才会执行对应脚本，未命中的页面完全不受影响。
 - 取值位置 `target` 支持四种：`json`（JSON 正文键路径）、`header`（响应头）、`form`（`application/x-www-form-urlencoded` 表单字段）和 `text`（正文正则）。
-- JSON 键路径支持点号和数组下标，例如 `data.token`、`items[0].price`；`text` 的键是正则，存在第一个捕获组时替换捕获组内容，否则替换整个匹配。
+- JSON 键路径支持点号、数组下标和数组通配，例如 `data.token`、`items[0].price`、`data.items[*].pay_amount`（`[]` 与 `[*]` 等价，每个元素各执行一次脚本）；`text` 的键是正则，存在第一个捕获组时替换捕获组内容，否则替换整个匹配。
 - 脚本中可直接使用：`value`（当前取到的值）、`key`（当前键或正则）、`request`（方法、路径、查询串、URL、请求头、cookies）、`response`（状态码、上游响应头）、`site` 和 `console.log`。
 - 返回值写回原位置：JSON 保留返回类型，响应头和表单会转换为字符串；返回 `undefined` 表示保持原值；`header` / `form` 返回 `null` 会删除该键；JSON 返回 `null` 会写入 `null`。
 - 脚本同步执行，默认超时 1000ms，可配置 50–5000ms。脚本异常保持原值，开启调试时仅记录错误阶段，不记录异常原文，不会中断正常代理。
