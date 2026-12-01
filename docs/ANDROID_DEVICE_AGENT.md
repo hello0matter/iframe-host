@@ -275,15 +275,25 @@ Root 模式不会：
 
 这里用的是 `/data/adb/service.d/` 开机脚本，**不是 Magisk 模块**：没有模块目录、没有 module.prop、也不需要打包刷入。Magisk / KernelSU / APatch 都会在开机时执行这个目录里的 `.sh`。
 
-正常用法：**打开一次 IH 支付助手**，它会自动把脚本写到：
+正常用法：**打开任意一个 App 就会自动检查并写入**，不需要点按钮。
+
+- 打开 V免签监控端：检查 `/data/adb/service.d/ih-agents.sh`，没有就写入；
+- 打开 IH 支付助手：同样检查，没有就写入；
+- 脚本已存在且版本没变时只打印「已存在」，不会反复调用 su。
+
+脚本写到：
 
     /data/adb/service.d/ih-agents.sh
 
-如果自动写入没触发，也可以在 IH 支付助手界面点 **「写入开机常驻脚本（Root，无需 Magisk 模块）」**。首次会弹一次 Root 授权，允许即可。
+首次会弹一次 Root 授权（两个 App 各一次），允许即可。IH 支付助手界面另外保留了 **「写入开机常驻脚本（Root，无需 Magisk 模块）」** 按钮，用来手动重写。
 
 脚本源文件在 `android/root/ih-agents.sh`，App 构建时会把它打进 APK 的 assets，运行时再复制到手机。写入成功时 App 日志会显示：
 
     开机脚本: 已写入 /data/adb/service.d/ih-agents.sh
+
+之后再打开会显示：
+
+    开机脚本: 已存在
 
 手工兜底（一般不需要）：
 

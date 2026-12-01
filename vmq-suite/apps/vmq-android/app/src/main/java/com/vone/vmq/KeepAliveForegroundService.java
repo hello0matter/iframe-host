@@ -201,6 +201,8 @@ public class KeepAliveForegroundService extends Service {
         startHeartbeatLoop();
         scheduleWatchdog(this);
         MuteAudioHelper.start(this);
+        new Thread(() -> LogStore.i(this, "BootScript",
+                BootScriptInstaller.installIfNeeded(getApplicationContext())), "vmq-boot-script").start();
         LogStore.i(this, TAG, "保活前台服务已创建");
     }
 

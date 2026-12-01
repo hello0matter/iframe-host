@@ -51,7 +51,7 @@ while true; do
         log "initial notification replay requested"
     fi
 
-    if ! pidof "$AGENT_PKG" >/dev/null 2>&1; then
+    if [ -n "$AGENT_PKG" ] && ! pidof "$AGENT_PKG" >/dev/null 2>&1; then
         log "restart $AGENT_PKG"
         am start-foreground-service -n "$AGENT_SVC" \
             -a top.hacket.ihagent.action.START >/dev/null 2>&1

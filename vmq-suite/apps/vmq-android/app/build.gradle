@@ -7,8 +7,8 @@ android {
         applicationId "com.vone.vmq"
         minSdkVersion 24
         targetSdkVersion 35
-        versionCode 5
-        versionName "3.2"
+        versionCode 7
+        versionName "3.3.1"
         buildConfigField 'boolean', 'ALLOW_HTTP_TEST', 'false'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,6 +24,14 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    // Share android/root/ih-agents.sh with the IH agent so the boot script has
+    // a single source of truth and this app can self-install it.
+    sourceSets {
+        main {
+            assets.srcDirs += ["$rootDir/../../../android/root"]
         }
     }
 

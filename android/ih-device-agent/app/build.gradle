@@ -10,8 +10,8 @@ android {
         applicationId "top.hacket.ihagent"
         minSdk 24
         targetSdk 35
-        versionCode 6
-        versionName "0.3.3"
+        versionCode 7
+        versionName "0.3.4"
     }
 
     // android/root/ih-agents.sh is the single source of truth for the boot script.

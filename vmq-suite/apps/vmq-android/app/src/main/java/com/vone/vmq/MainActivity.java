@@ -81,6 +81,9 @@ public class MainActivity extends AppCompatActivity{
 
         requestPostNotificationPermissionIfNeeded();
         KeepAliveForegroundService.start(this);
+        // 打开 App 就检查开机脚本；不存在或版本变化时自动写入，不需要点按钮。
+        new Thread(() -> LogStore.i(MainActivity.this, "BootScript",
+                BootScriptInstaller.installIfNeeded(getApplicationContext())), "vmq-boot-script").start();
 
 
 
