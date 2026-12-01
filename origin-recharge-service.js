@@ -225,8 +225,8 @@ function createOriginRechargeService(options = {}) {
       ...extra,
     };
   }
-  async function requestAutoScreenshot(config, vars) {
-    const url = String(config.auto_screenshot_url || '').trim();
+  async function requestAutoScreenshot(config, vars, overrideUrl) {
+    const url = String(overrideUrl || config.auto_screenshot_url || '').trim();
     if (!/^https?:\/\//i.test(url)) throw new OriginRechargeError('ORIGIN_SCREENSHOT_URL_INVALID', 'Auto screenshot URL is invalid', 409);
     const headers = browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' });
     const token = config.auto_screenshot_token || (config.auto_screenshot_token_env ? env[config.auto_screenshot_token_env] : '');
@@ -377,9 +377,15 @@ function createOriginRechargeService(options = {}) {
       if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
       if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
       if (!qrContent && !qrImageUrl) {
-        if (config.auto_screenshot && config.auto_screenshot_url) {
+        if (config.auto_screenshot && (config.auto_screenshot_url || (paymentService && typeof paymentService.deviceRendererUrl === 'function'))) {
           try {
-            const shot = await requestAutoScreenshot(config, { payUrl, originRef, amount: intentAmount });
+            // Prefer the renderer URL that the target phone advertised (it may
+            // sit behind an FRP reverse proxy and never expose the phone's IP),
+            // then fall back to the site-level renderer URL.
+            const deviceRenderer = paymentService && typeof paymentService.deviceRendererUrl === 'function'
+              ? paymentService.deviceRendererUrl(site.payment && site.payment.device_id)
+              : '';
+            const shot = await requestAutoScreenshot(config, { payUrl, originRef, amount: intentAmount }, deviceRenderer);
             if (shot) {
               const intentOrderRef = ('origin:' + String(originRef || '')).slice(0, 160);
               const created = paymentService.createIntent(site.id, {

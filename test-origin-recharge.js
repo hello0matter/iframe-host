@@ -557,6 +557,43 @@ async function main() {
     const bad = await runAuto('fail');
     assert.equal(bad.job.status, 'awaiting_qr_image');
     assert.ok(bad.calls.includes('https://render.test/shot'));
+
+    // Device-level renderer URL: when the site has no site-level URL but the
+    // target phone advertises its own renderer, the screenshot must use that
+    // device URL (e.g. an FRP-proxied renderer so the phone IP is never exposed).
+    {
+      const payId = 'QR-AUTO-DEVICE';
+      const devSite = { ...site, payment: normalizePaymentConfig({
+        ...site.payment,
+        device_id: 'phone-render',
+        recharge: {
+          ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '',
+          auto_screenshot: true, auto_screenshot_url: '', auto_screenshot_token_env: 'MISSING_TOKEN',
+        },
+      }) };
+      const devPayment = createPaymentService({ stateFile: path.join(tmp, 'auto-device-payment.json'), getSites: () => [devSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+      devPayment.registerDevice({ device_id: 'phone-render', name: 'Phone', renderer_url: 'https://device-render.test/shot' });
+      const devCalls = [];
+      const devOrigin = createOriginRechargeService({
+        stateFile: path.join(tmp, 'auto-device-origin.json'),
+        getSites: () => [devSite],
+        paymentService: devPayment,
+        env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+        fetchImpl: async (url, options = {}) => {
+          devCalls.push(url);
+          if (url.includes('/payment/orders')) return response({ code: 0, data: {
+            order_id: 9400, out_trade_no: payId, pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?mock=' + payId, expires_at: '2027-12-01T00:00:00Z',
+          } });
+          if (url === 'https://device-render.test/shot') return response({ image: png });
+          return response({ code: 404 }, url, 404);
+        },
+      });
+      const devJob = await devOrigin.process(devOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
+      assert.equal(devJob.status, 'completed');
+      assert.ok(devCalls.includes('https://device-render.test/shot'));
+      assert.ok(!devCalls.some(u => u.includes('render.test/shot') && !u.includes('device-render')));
+    }
   }
 
   console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');

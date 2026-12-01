@@ -216,6 +216,9 @@ public class AgentService extends Service {
                 if (config.autoConfirm) capabilities.put("auto_confirm");
                 if (config.rootMode) capabilities.put("root");
                 body.put("capabilities", capabilities);
+                if (config.rendererUrl != null && !config.rendererUrl.trim().isEmpty()) {
+                    body.put("renderer_url", config.rendererUrl.trim());
+                }
                 Request request = new Request.Builder()
                         .url(config.registerUrl())
                         .header("x-ih-device-token", config.token)

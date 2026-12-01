@@ -430,10 +430,33 @@ function createPaymentService(options = {}) {
     }
     device.name = String(input.name || device.name || deviceId).slice(0, 120);
     device.capabilities = Array.isArray(input.capabilities) ? input.capabilities.filter(value => typeof value === 'string').slice(0, 20) : device.capabilities;
+    if (Object.prototype.hasOwnProperty.call(input, 'renderer_url')) {
+      const rendererUrl = typeof input.renderer_url === 'string' ? input.renderer_url.trim() : '';
+      // A device may advertise its own screenshot renderer URL (for example an
+      // FRP-reverse-proxied renderer it owns). Only accept strict HTTP(S) and
+      // cap the length; an invalid value clears the field instead of breaking
+      // registration.
+      device.renderer_url = rendererUrl && rendererUrl.length <= 500 && /^https?:\/\//i.test(rendererUrl) ? rendererUrl : '';
+    }
     device.last_seen_at = nowIso(now);
     prune();
     write();
     return clone(device);
+  }
+  // Renderer URL advertised by a device. When a device id is given, return that
+  // device's URL if it has one, otherwise ''. When no device id is given, fall
+  // back to the most recently seen device that advertises a renderer URL.
+  function deviceRendererUrl(deviceId) {
+    load();
+    const wanted = String(deviceId || '').trim();
+    if (wanted) {
+      const device = state.devices.find(row => row.id === wanted);
+      return device && device.renderer_url ? device.renderer_url : '';
+    }
+    const withUrl = state.devices
+      .filter(row => row.renderer_url)
+      .sort((a, b) => String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')));
+    return withUrl.length ? withUrl[0].renderer_url : '';
   }
   function nextTask(deviceId) {
     load();
@@ -612,6 +635,7 @@ function createPaymentService(options = {}) {
     fulfillIntent,
     cancelIntent,
     registerDevice,
+    deviceRendererUrl,
     nextTask,
     deviceResult,
     tokenForSite,

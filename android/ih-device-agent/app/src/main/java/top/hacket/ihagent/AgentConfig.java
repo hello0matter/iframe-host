@@ -14,6 +14,7 @@ public final class AgentConfig {
     public String siteId = "";
     public String deviceId = "";
     public String token = "";
+    public String rendererUrl = "";
     public boolean autoConfirm = false;
     public boolean rootMode = false;
 
@@ -24,6 +25,7 @@ public final class AgentConfig {
         config.siteId = prefs.getString("site_id", "");
         config.deviceId = prefs.getString("device_id", "phone-1");
         config.token = prefs.getString("token", "");
+        config.rendererUrl = prefs.getString("renderer_url", "");
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
         config.rootMode = prefs.getBoolean("root_mode", false);
         return config;
@@ -35,6 +37,7 @@ public final class AgentConfig {
                 .putString("site_id", siteId)
                 .putString("device_id", deviceId)
                 .putString("token", token)
+                .putString("renderer_url", rendererUrl)
                 .putBoolean("auto_confirm", autoConfirm)
                 .putBoolean("root_mode", rootMode)
                 .apply();
@@ -78,6 +81,7 @@ public final class AgentConfig {
             config.siteId = safe(uri.getQueryParameter("site"));
             config.deviceId = safe(uri.getQueryParameter("device"));
             config.token = safe(uri.getQueryParameter("token"));
+            config.rendererUrl = safe(uri.getQueryParameter("renderer"));
             config.autoConfirm = "1".equals(uri.getQueryParameter("auto"));
             config.rootMode = "1".equals(uri.getQueryParameter("root"));
             if (config.baseUrl.isEmpty() || config.siteId.isEmpty() || config.token.isEmpty()) return null;

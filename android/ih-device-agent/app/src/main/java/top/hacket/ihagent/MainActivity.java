@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
     private EditText siteId;
     private EditText deviceId;
     private EditText deviceToken;
+    private EditText rendererUrl;
     private EditText pairingInput;
     private CheckBox autoConfirm;
     private CheckBox rootMode;
@@ -54,6 +55,7 @@ public class MainActivity extends Activity {
         siteId = findViewById(R.id.siteId);
         deviceId = findViewById(R.id.deviceId);
         deviceToken = findViewById(R.id.deviceToken);
+        rendererUrl = findViewById(R.id.rendererUrl);
         pairingInput = findViewById(R.id.pairingInput);
         autoConfirm = findViewById(R.id.autoConfirm);
         rootMode = findViewById(R.id.rootMode);
@@ -67,6 +69,7 @@ public class MainActivity extends Activity {
         siteId.setText(config.siteId);
         deviceId.setText(config.deviceId);
         deviceToken.setText(config.token);
+        rendererUrl.setText(config.rendererUrl);
         autoConfirm.setChecked(config.autoConfirm);
         rootMode.setChecked(config.rootMode);
 
@@ -113,6 +116,7 @@ public class MainActivity extends Activity {
         siteId.setText(config.siteId);
         deviceId.setText(config.deviceId);
         deviceToken.setText(config.token);
+        rendererUrl.setText(config.rendererUrl);
         autoConfirm.setChecked(config.autoConfirm);
         rootMode.setChecked(config.rootMode);
         toast("已填充，点启动");
@@ -140,6 +144,7 @@ public class MainActivity extends Activity {
         config.siteId = siteId.getText().toString().trim();
         config.deviceId = deviceId.getText().toString().trim();
         config.token = deviceToken.getText().toString().trim();
+        config.rendererUrl = rendererUrl.getText().toString().trim();
         config.autoConfirm = autoConfirm.isChecked();
         config.rootMode = rootMode.isChecked();
         config.save(this);

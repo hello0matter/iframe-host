@@ -166,6 +166,15 @@ async function main() {
 
   assert.equal(service.registerDevice({ device_id: 'phone-1', name: 'Phone' }).id, 'phone-1');
   rejects(() => service.registerDevice({ device_id: 'bad id' }), 'PAYMENT_DEVICE_INVALID');
+  // Device-level renderer URL: stored when valid, cleared when invalid, and
+  // resolvable per device (and via the most-recent fallback).
+  assert.equal(service.deviceRendererUrl('phone-1'), '');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', renderer_url: 'https://render.local/shot' });
+  assert.equal(service.deviceRendererUrl('phone-1'), 'https://render.local/shot');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', renderer_url: 'ftp://nope' });
+  assert.equal(service.deviceRendererUrl('phone-1'), '');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', renderer_url: 'https://render.local/shot' });
+  assert.equal(service.deviceRendererUrl(), 'https://render.local/shot');
   assert.equal(service.summary().intents >= 2, true);
 
   const app = express();
