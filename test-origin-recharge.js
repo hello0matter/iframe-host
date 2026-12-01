@@ -31,7 +31,7 @@ const fetchImpl = async (url, options = {}) => {
         out_trade_no: 'sub2_TEST_' + (++orderSeq),
         pay_amount: orderAmount,
         pay_url: 'https://api.zxspro.cn/xpay/epay/submit.php?x=1',
-        expires_at: '2026-12-01T00:00:00Z',
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
         payment_type: 'alipay',
         currency: 'CNY',
       },
