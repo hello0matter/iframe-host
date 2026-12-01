@@ -225,6 +225,32 @@ function createOriginRechargeService(options = {}) {
       ...extra,
     };
   }
+  async function requestAutoScreenshot(config, vars) {
+    const url = String(config.auto_screenshot_url || '').trim();
+    if (!/^https?:\/\//i.test(url)) throw new OriginRechargeError('ORIGIN_SCREENSHOT_URL_INVALID', 'Auto screenshot URL is invalid', 409);
+    const headers = browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' });
+    const token = config.auto_screenshot_token || (config.auto_screenshot_token_env ? env[config.auto_screenshot_token_env] : '');
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const body = {
+      url: vars.payUrl,
+      selector: config.auto_screenshot_selector || '',
+      pay_url: vars.payUrl,
+      origin_order_ref: vars.originRef || '',
+      amount: vars.amount || '',
+      format: 'png',
+    };
+    const response = await request(url, { method: 'POST', headers, body: JSON.stringify(body) }, Math.max(config.timeout_ms || 20000, 30000));
+    if (!response.ok) throw new OriginRechargeError('ORIGIN_SCREENSHOT_HTTP_' + response.status, 'Auto screenshot renderer HTTP ' + response.status, 502);
+    let image = '';
+    if (response.json && typeof response.json === 'object') {
+      image = String(response.json.image || response.json.data_url || (response.json.data && (response.json.data.image || response.json.data.data_url)) || '').trim();
+    }
+    if (!image) image = String(response.text || '').trim();
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > 2000000) {
+      throw new OriginRechargeError('ORIGIN_SCREENSHOT_INVALID', 'Auto screenshot renderer did not return a valid inline image', 502);
+    }
+    return image;
+  }
   function authHeaders(token, config) {
     return browserHeaders({
       ...((config && config.headers) || {}),
@@ -351,6 +377,47 @@ function createOriginRechargeService(options = {}) {
       if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
       if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
       if (!qrContent && !qrImageUrl) {
+        if (config.auto_screenshot && config.auto_screenshot_url) {
+          try {
+            const shot = await requestAutoScreenshot(config, { payUrl, originRef, amount: intentAmount });
+            if (shot) {
+              const intentOrderRef = ('origin:' + String(originRef || '')).slice(0, 160);
+              const created = paymentService.createIntent(site.id, {
+                adapter: 'generic',
+                order_ref: intentOrderRef,
+                amount: intentAmount || amount,
+                currency: 'CNY',
+                channel: job.channel || 'alipay',
+                qr_image_url: shot,
+                expires_at: expiresAt,
+                metadata: { vmq_pay_id: job.pay_id, origin_order_ref: originRef, origin_order_id: originOrderId, requested_amount: amount, recharge_job_id: job.id, qr_source: 'auto_screenshot' },
+              }, { source: 'origin_recharge' });
+              let intent = created.intent;
+              if (site.payment.auto_dispatch && !intent.task_id && ['normalized', 'awaiting_user_approval', 'needs_review'].includes(intent.status)) {
+                const configuredExecution = site.payment.default_execution;
+                const execution = ['qr_open_device', 'qr_display', 'browser_assist', 'notification_settle'].includes(configuredExecution) ? configuredExecution : 'qr_open_device';
+                intent = paymentService.dispatchIntent(intent.id, { execution, device_id: site.payment.device_id || undefined });
+              }
+              job.status = intent.task_id ? 'completed' : 'awaiting_dispatch';
+              job.intent_id = intent.id;
+              job.task_id = intent.task_id || '';
+              job.origin_order_ref = originRef;
+              job.origin_order_id = originOrderId;
+              job.pay_amount = intentAmount;
+              job.pay_url = payUrl;
+              job.qr_content = '';
+              job.qr_image_url = 'data:image/png;base64,...';
+              job.recovery_status = 'manual';
+              job.next_recovery_at = 0;
+              event(job, 'auto_screenshot_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: intentAmount, auto: true });
+              prune();
+              write();
+              return clone(job);
+            }
+          } catch (error) {
+            event(job, 'auto_screenshot_failed', { message: sanitizeError(error) });
+          }
+        }
         job.status = 'awaiting_qr_image';
         job.qr_content = '';
         job.qr_image_data = '';

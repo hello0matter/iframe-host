@@ -91,6 +91,8 @@ function normalizeOriginRecharge(raw) {
   const recoveryMaxAttempts = Number(source.recovery_max_attempts ?? 20);
   const recoveryMaxAge = Number(source.recovery_max_age_ms ?? 86400000);
   const recoveryDeviceOnline = Number(source.recovery_device_online_ms ?? 120000);
+  const autoScreenshotUrlText = typeof source.auto_screenshot_url === 'string' ? source.auto_screenshot_url.trim() : '';
+  if (autoScreenshotUrlText && !/^https?:\/\//i.test(autoScreenshotUrlText)) throw new Error('payment: invalid auto screenshot URL');
   if (!Number.isInteger(recoveryInterval) || recoveryInterval < 15000 || recoveryInterval > 3600000) throw new Error('payment: invalid recovery interval');
   if (!Number.isInteger(recoveryMaxInterval) || recoveryMaxInterval < recoveryInterval || recoveryMaxInterval > 3600000) throw new Error('payment: invalid recovery maximum interval');
   if (!Number.isInteger(recoveryMaxAttempts) || recoveryMaxAttempts < 1 || recoveryMaxAttempts > 200) throw new Error('payment: invalid recovery attempts');
@@ -132,6 +134,11 @@ function normalizeOriginRecharge(raw) {
     recovery_max_age_ms: recoveryMaxAge,
     recovery_device_online_ms: recoveryDeviceOnline,
     recovery_require_device_online: source.recovery_require_device_online !== false,
+    auto_screenshot: source.auto_screenshot === true,
+    auto_screenshot_url: autoScreenshotUrlText,
+    auto_screenshot_token_env: /^[A-Z][A-Z0-9_]{0,79}$/.test(String(source.auto_screenshot_token_env || '')) ? source.auto_screenshot_token_env : 'IH_AUTO_SCREENSHOT_TOKEN',
+    auto_screenshot_token: typeof source.auto_screenshot_token === 'string' ? source.auto_screenshot_token.trim() : '',
+    auto_screenshot_selector: typeof source.auto_screenshot_selector === 'string' ? source.auto_screenshot_selector.trim().slice(0, 200) : '',
   };
 }
 

@@ -512,6 +512,53 @@ async function main() {
     }, undefined, undefined, { qr_content_path: 'pay_url', recovery_enabled: true }, true);
   }
 
+  // Auto screenshot: a configured renderer returns an inline image, which is
+  // dispatched to the phone without any server-side QR decoding. A failing
+  // renderer must fall back to the manual awaiting_qr_image state.
+  {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    async function runAuto(mode) {
+      const payId = 'QR-AUTO-' + mode;
+      const autoSite = { ...site, payment: normalizePaymentConfig({
+        ...site.payment,
+        recharge: {
+          ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '',
+          auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+          auto_screenshot_token_env: 'MISSING_TOKEN',
+        },
+      }) };
+      const autoPayment = createPaymentService({ stateFile: path.join(tmp, 'auto-' + mode + '-payment.json'), getSites: () => [autoSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+      const calls = [];
+      const autoOrigin = createOriginRechargeService({
+        stateFile: path.join(tmp, 'auto-' + mode + '-origin.json'),
+        getSites: () => [autoSite],
+        paymentService: autoPayment,
+        env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+        fetchImpl: async (url, options = {}) => {
+          calls.push(url);
+          if (url.includes('/payment/orders')) return response({ code: 0, data: {
+            order_id: 9300, out_trade_no: payId, pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?mock=' + payId, expires_at: '2027-12-01T00:00:00Z',
+          } });
+          if (url === 'https://render.test/shot') return mode === 'ok' ? response({ image: png }) : response('renderer down', url, 500);
+          return response({ code: 404 }, url, 404);
+        },
+      });
+      return { autoOrigin, autoPayment, job: await autoOrigin.process(autoOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id), calls };
+    }
+    const ok = await runAuto('ok');
+    assert.equal(ok.job.status, 'completed');
+    assert.ok(ok.job.task_id);
+    const task = ok.autoPayment.getTask(ok.job.task_id);
+    assert.ok(String(task.payload.qr_image_url).startsWith('data:image/png;base64,'));
+    assert.equal(ok.calls.filter(u => u.includes('/payment/orders')).length, 1);
+    assert.ok(ok.calls.includes('https://render.test/shot'));
+
+    const bad = await runAuto('fail');
+    assert.equal(bad.job.status, 'awaiting_qr_image');
+    assert.ok(bad.calls.includes('https://render.test/shot'));
+  }
+
   console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');
 }
 
