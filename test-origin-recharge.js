@@ -379,7 +379,7 @@ async function main() {
 
   // QR compatibility: direct content, relative image, cashier page regex and a
   // pay URL that redirects to the QR itself.
-  async function runQrVariant(payId, order, pageUrl, pageHtml, extraRecharge = {}) {
+  async function runQrVariant(payId, order, pageUrl, pageHtml, extraRecharge = {}, manual = false) {
     const variantSite = { ...site, payment: normalizePaymentConfig({
       ...site.payment,
       recharge: {
@@ -408,7 +408,20 @@ async function main() {
       fetchImpl: variantFetch,
     });
     const queuedVariant = variantOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.02' });
+    const start = calls.length;
     const done = await variantOrigin.process(queuedVariant.job.id);
+    if (manual) {
+      assert.equal(done.status, 'awaiting_qr_image');
+      assert.equal(done.pay_amount, '1.01');
+      assert.equal(done.pay_url, order.pay_url);
+      assert.equal(done.qr_content, '');
+      assert.equal(variantPayment.listIntents('s1').length, 0);
+      assert.equal((await variantOrigin.process(done.id)).status, 'awaiting_qr_image');
+      assert.equal(await variantOrigin.recoverDue(), 0);
+      assert.throws(() => variantOrigin.retry(done.id, { fresh: true }), { code: 'ORIGIN_RECHARGE_FRESH_NOT_SAFE' });
+      assert.deepEqual(calls.slice(start).map(call => call.method), ['POST']);
+      return;
+    }
     assert.equal(done.status, 'completed', payId + ': ' + done.error);
     const variantIntent = variantPayment.listIntents('s1').find(row => row.order_ref === 'origin:' + payId);
     assert.ok(variantIntent, payId + ': intent');
@@ -444,6 +457,60 @@ async function main() {
     qr_code: 'A'.repeat(160), expires_at: '2027-12-01T00:00:00Z',
   });
   assert.ok(base64Intent.qr_image_url.startsWith('data:image/png;base64,'));
+
+  // Official Alipay checkout: a locally decoded screenshot must reuse the existing
+  // origin order, create exactly one intent and dispatch it to the phone agent.
+  {
+    const p = 'QR-ATTACH';
+    const qrSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: { ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '' },
+    }) };
+    const qrPayment = createPaymentService({ stateFile: path.join(tmp, 'qr-attach-payment.json'), getSites: () => [qrSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+    const qrCalls = [];
+    const qrOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'qr-attach-origin.json'),
+      getSites: () => [qrSite],
+      paymentService: qrPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      fetchImpl: async (url, options = {}) => {
+        const method = options.method || 'GET';
+        qrCalls.push({ url, method });
+        return response({ code: 0, data: {
+          order_id: 9200, out_trade_no: p, pay_amount: 1.01,
+          pay_url: 'https://openapi.alipay.com/gateway.do?mock=' + p,
+          expires_at: '2027-12-01T00:00:00Z',
+        } });
+      },
+    });
+    const awaiting = await qrOrigin.process(qrOrigin.enqueue({ site_id: 's1', pay_id: p, amount: '1.01' }).job.id);
+    assert.equal(awaiting.status, 'awaiting_qr_image');
+    assert.equal(qrCalls.filter(call => call.url.includes('/payment/orders')).length, 1);
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    assert.throws(() => qrOrigin.attachQrImage(awaiting.id, 'not-an-image'), { code: 'ORIGIN_QR_IMAGE_INVALID' });
+    assert.throws(() => qrOrigin.attachQrImage(awaiting.id, 'data:image/png;base64,@@@'), { code: 'ORIGIN_QR_IMAGE_INVALID' });
+    const attached = qrOrigin.attachQrImage(awaiting.id, png);
+    assert.equal(attached.status, 'completed');
+    assert.ok(attached.task_id);
+    assert.equal(attached.qr_content, '');
+    const task = qrPayment.getTask(attached.task_id);
+    assert.ok(String(task.payload.qr_image_url).startsWith('data:image/png;base64,'));
+    assert.equal(task.payload.amount, '1.01');
+    assert.equal(task.device_id, 'phone-1');
+    assert.equal(qrPayment.listIntents('s1').length, 1);
+    assert.equal(qrCalls.filter(call => call.url.includes('/payment/orders')).length, 1, 'attach must not create a second origin order');
+    assert.throws(() => qrOrigin.attachQrImage(awaiting.id, png), { code: 'ORIGIN_QR_NOT_AWAITING' });
+  }
+
+  for (const [index, url] of [
+    'https://openapi.alipay.com/gateway.do?mock=1',
+    'https://excashier.alipay.com/standard/auth.htm?mock=1',
+  ].entries()) {
+    await runQrVariant('QR-OFFICIAL-' + index, {
+      order_id: 9100 + index, out_trade_no: 'QR-OFFICIAL-' + index,
+      pay_amount: 1.01, pay_url: url, expires_at: '2027-12-01T00:00:00Z',
+    }, undefined, undefined, { qr_content_path: 'pay_url', recovery_enabled: true }, true);
+  }
 
   console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');
 }

@@ -263,6 +263,18 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
       res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
     }
   });
+  router.post('/recharge/:id/qr', async (req, res) => {
+    if (!originRecharge || typeof originRecharge.attachQrImage !== 'function') {
+      return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    }
+    try {
+      const job = originRecharge.attachQrImage(req.params.id, req.body?.qr_image);
+      res.json({ ok: true, data: job });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : (error.status || 400))
+        .json({ ok: false, message: error.code || error.message });
+    }
+  });
   app.use(adminBase + '/api/payments', router);
   app.use((error, req, res, next) => {
     if (!req.path.startsWith('/__ih/payment/') && !req.path.startsWith(adminBase + '/api/payments')) return next(error);

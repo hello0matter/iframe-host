@@ -76,6 +76,14 @@ function looksLikeQr(value) {
   const text = String(value || '').trim();
   return /^(?:alipays?|weixin|https?:\/\/qr\.alipay\.com\/|https?:\/\/.*(?:qrcode|qr\.))/i.test(text);
 }
+function isOfficialAlipayCheckout(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+    return (url.hostname === 'openapi.alipay.com' && url.pathname === '/gateway.do') ||
+      (url.hostname === 'excashier.alipay.com' && url.pathname === '/standard/auth.htm');
+  } catch { return false; }
+}
 function looksLikeImage(value) {
   const text = String(value || '').trim();
   return /^data:image\//i.test(text)
@@ -314,6 +322,8 @@ function createOriginRechargeService(options = {}) {
       if (payUrl && !/^https?:\/\//i.test(payUrl)) throw new OriginRechargeError('ORIGIN_PAY_URL_INVALID', 'Origin pay URL is not HTTP(S)', 502);
       qrContent = String(pick(response.json, root, config.qr_content_path) || pick(response.json, root, config.qr_scheme_path) || '').trim();
       qrImageUrl = String(pick(response.json, root, config.qr_image_path) || '').trim();
+      if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
+      if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
       const orderQr = normalizeQr(qrContent, payUrl);
       if (orderQr.content) qrContent = orderQr.content;
       if (orderQr.image) {
@@ -337,6 +347,21 @@ function createOriginRechargeService(options = {}) {
       write();
     }
 
+    if (isOfficialAlipayCheckout(payUrl)) {
+      if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
+      if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
+      if (!qrContent && !qrImageUrl) {
+        job.status = 'awaiting_qr_image';
+        job.qr_content = '';
+        job.qr_image_data = '';
+        job.error_code = '';
+        job.next_recovery_at = 0;
+        job.recovery_status = 'manual';
+        event(job, 'awaiting_qr_image', { origin_order_ref: originRef, amount: intentAmount });
+        write();
+        return clone(job);
+      }
+    }
     if (!qrContent && !qrImageUrl) {
       if (!payUrl) throw new OriginRechargeError('ORIGIN_QR_MISSING', 'Origin order has no QR code and no pay URL', 502);
       const page = await request(payUrl, { method: 'GET', headers: browserHeaders({ Accept: 'text/html,application/xhtml+xml' }) }, config.timeout_ms);
@@ -637,6 +662,7 @@ function createOriginRechargeService(options = {}) {
     return expiry > 0 && expiry <= at;
   }
   function shouldResetForFresh(job, at) {
+    if (isOfficialAlipayCheckout(job.pay_url) && !job.intent_id && !job.task_id) return false;
     if (job.status === 'failed') {
       if (job.intent_id || job.task_id) return true;
       if (job.expires_at && isExpired(job.expires_at, at)) return true;
@@ -714,7 +740,7 @@ function createOriginRechargeService(options = {}) {
           job.recovery_status = 'succeeded';
           job.next_recovery_at = 0;
           event(job, 'recovery_succeeded', { status: result.status, task_id: result.task_id || '' });
-        } else if (job.recovery_status !== 'retry_scheduled') {
+        } else if (job.status !== 'awaiting_qr_image' && job.recovery_status !== 'retry_scheduled') {
           scheduleRecovery(job, config, 'retry_scheduled');
         }
         write();
@@ -734,7 +760,7 @@ function createOriginRechargeService(options = {}) {
     load();
     if (processing.has(jobId)) return null;
     const job = findJob(jobId);
-    if (['completed', 'awaiting_dispatch'].includes(job.status)) return clone(job);
+    if (['completed', 'awaiting_dispatch', 'awaiting_qr_image'].includes(job.status)) return clone(job);
     processing.add(jobId);
     try {
       return await run(job);
@@ -773,6 +799,9 @@ function createOriginRechargeService(options = {}) {
   function retry(jobId, options = {}) {
     load();
     const job = findJob(jobId);
+    if (options.fresh === true && isOfficialAlipayCheckout(job.pay_url)) {
+      throw new OriginRechargeError('ORIGIN_RECHARGE_FRESH_NOT_SAFE', 'A new order is not allowed while an official Alipay checkout exists', 409);
+    }
     job.recovery_status = 'manual';
     job.next_recovery_at = 0;
     if (options.fresh === true) {
@@ -801,6 +830,63 @@ function createOriginRechargeService(options = {}) {
     job.status = 'queued';
     job.error = '';
     event(job, 'retry_requested');
+    write();
+    return clone(job);
+  }
+  function attachQrImage(jobId, value) {
+    load();
+    const job = findJob(jobId);
+    if (job.status !== 'awaiting_qr_image') throw new OriginRechargeError('ORIGIN_QR_NOT_AWAITING', 'This order is not awaiting a QR image', 409);
+    if (!isOfficialAlipayCheckout(job.pay_url)) throw new OriginRechargeError('ORIGIN_QR_NOT_OFFICIAL', 'Only official Alipay checkout orders accept a local QR', 409);
+    if (parseTimestamp(job.expires_at) > 0 && parseTimestamp(job.expires_at) <= now()) {
+      throw new OriginRechargeError('ORIGIN_QR_ORDER_EXPIRED', 'The origin order has expired', 409);
+    }
+    const image = String(value || '').trim();
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > 2000000) {
+      throw new OriginRechargeError('ORIGIN_QR_IMAGE_INVALID', 'QR image must be an inline PNG/JPEG/WebP under 2 MB', 400);
+    }
+    const site = siteById(job.site_id);
+    if (!site || !paymentService) throw new OriginRechargeError('ORIGIN_PAYMENT_SERVICE_MISSING', 'Payment service is unavailable', 503);
+    const expiresAt = job.expires_at;
+    const intentOrderRef = ('origin:' + String(job.origin_order_ref || '')).slice(0, 160);
+    const created = paymentService.createIntent(site.id, {
+      adapter: 'generic',
+      order_ref: intentOrderRef,
+      amount: job.pay_amount || job.amount,
+      currency: 'CNY',
+      channel: job.channel || 'alipay',
+      qr_image_url: image,
+      pay_url: job.pay_url,
+      expires_at: expiresAt,
+      metadata: {
+        vmq_pay_id: job.pay_id,
+        origin_order_ref: job.origin_order_ref,
+        origin_order_id: job.origin_order_id,
+        requested_amount: job.request_amount,
+        recharge_job_id: job.id,
+        qr_source: 'screenshot_image',
+      },
+    }, { source: 'origin_recharge' });
+    let intent = created.intent;
+    if (site.payment.auto_dispatch && !intent.task_id && ['normalized', 'awaiting_user_approval', 'needs_review'].includes(intent.status)) {
+      const configuredExecution = site.payment.default_execution;
+      const execution = ['qr_open_device', 'qr_display', 'browser_assist', 'notification_settle'].includes(configuredExecution)
+        ? configuredExecution
+        : 'qr_open_device';
+      intent = paymentService.dispatchIntent(intent.id, {
+        execution,
+        device_id: site.payment.device_id || undefined,
+      });
+    }
+    job.status = intent.task_id ? 'completed' : 'awaiting_dispatch';
+    job.intent_id = intent.id;
+    job.task_id = intent.task_id || '';
+    job.qr_content = '';
+    job.qr_image_url = 'data:image/png;base64,...';
+    job.recovery_status = 'manual';
+    job.next_recovery_at = 0;
+    event(job, 'qr_image_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: job.pay_amount, qr_source: 'screenshot_image' });
+    prune();
     write();
     return clone(job);
   }
@@ -841,7 +927,7 @@ function createOriginRechargeService(options = {}) {
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { enqueue, process: processJob, processPending, retry, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
+  return { enqueue, process: processJob, processPending, retry, attachQrImage, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
 }
 
 module.exports = { OriginRechargeError, createOriginRechargeService };

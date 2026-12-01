@@ -32,7 +32,7 @@
     <nav class="tab-nav"><button class="tab-btn active" data-tab="sites">Sites</button><button class="tab-btn" data-tab="analytics">Visitor Analytics</button><button class="tab-btn" data-tab="audit">Audit Logs</button><button class="tab-btn" data-tab="callbacks">External callbacks</button><button class="tab-btn" data-tab="orders">Orders</button><button id="helpButton" class="tab-btn" data-tab="help">User guide</button><button id="globalButton" class="tab-btn right">Global settings</button><button id="logoutButton" class="tab-btn">Sign out</button></nav>
     <section id="sitesView"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Proxy</p><h1>Managed sites</h1></div><button id="addSiteButton" class="right">Add site</button></div></div><div class="body"><p class="hint">Each enabled site has its own prefix, rewrite rules, visitor data, and optional request/response audit probe.</p><div id="siteStatus" class="status"></div><div id="siteGrid" class="site-grid"></div></div></div></section>
     <section id="callbacksView" class="hidden"><div id="cbCheckout"></div><div id="callbackRoot"></div></section>
-    <section id="ordersView" class="hidden"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Payments</p><h1>Payment orders</h1></div><select id="ordersSite" class="right"></select><button id="ordersRefresh">Refresh</button><button id="ordersVerifyAll" class="secondary">Check origin status</button><button id="ordersRetryAll" class="secondary">Retry failed</button><button id="ordersExport" class="secondary">Export CSV</button></div></div><div class="body"><p class="hint">One row per recharge: what VMQ collected, what we paid to the origin, and the phone task state. Origin status is read from the origin order API.</p><div class="row"><label class="field">Search<input id="ordersSearch" placeholder="Order no. / origin order / amount"></label><label class="field">Local state<select id="ordersState"><option value="">All</option><option value="queued">queued</option><option value="completed">completed</option><option value="failed">failed</option><option value="awaiting_dispatch">awaiting_dispatch</option></select></label><label class="field">Origin status<select id="ordersOriginState"><option value="">All</option><option value="COMPLETED">COMPLETED</option><option value="PENDING">PENDING</option><option value="EXPIRED">EXPIRED</option></select></label><label class="field">Rows<select id="ordersLimit"><option value="50">50</option><option value="100">100</option><option value="200">200</option></select></label><label class="field"><input id="ordersAutoRefresh" type="checkbox"> Auto refresh (30s)</label><label class="field"><input id="ordersOnlyErrors" type="checkbox"> Only errors</label></div><div id="ordersAlert" class="warning hidden"></div><div id="ordersSummary" class="hint"></div><div id="ordersStatus" class="status"></div><div class="table-wrap"><table><thead><tr><th>Order time</th><th>Amount source</th><th>VMQ collected</th><th>Origin amount</th><th>Origin order</th><th>Origin status</th><th>Local state</th><th>Note</th><th>Channel</th><th>Actions</th></tr></thead><tbody id="ordersRows"></tbody></table></div><div id="ordersDetail" class="hidden" style="margin-top:16px"></div></div></div></section>
+    <section id="ordersView" class="hidden"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Payments</p><h1>Payment orders</h1></div><select id="ordersSite" class="right"></select><button id="ordersRefresh">Refresh</button><button id="ordersVerifyAll" class="secondary">Check origin status</button><button id="ordersRetryAll" class="secondary">Retry failed</button><button id="ordersExport" class="secondary">Export CSV</button></div></div><div class="body"><p class="hint">One row per recharge: what VMQ collected, what we paid to the origin, and the phone task state. Origin status is read from the origin order API.</p><div class="row"><label class="field">Search<input id="ordersSearch" placeholder="Order no. / origin order / amount"></label><label class="field">Local state<select id="ordersState"><option value="">All</option><option value="queued">queued</option><option value="completed">completed</option><option value="failed">failed</option><option value="awaiting_dispatch">awaiting_dispatch</option><option value="awaiting_qr_image" data-i18n="orders.awaitingQrImage">Awaiting QR screenshot</option></select></label><label class="field">Origin status<select id="ordersOriginState"><option value="">All</option><option value="COMPLETED">COMPLETED</option><option value="PENDING">PENDING</option><option value="EXPIRED">EXPIRED</option></select></label><label class="field">Rows<select id="ordersLimit"><option value="50">50</option><option value="100">100</option><option value="200">200</option></select></label><label class="field"><input id="ordersAutoRefresh" type="checkbox"> Auto refresh (30s)</label><label class="field"><input id="ordersOnlyErrors" type="checkbox"> Only errors</label></div><div id="ordersAlert" class="warning hidden"></div><div id="ordersSummary" class="hint"></div><div id="ordersStatus" class="status"></div><div class="table-wrap"><table><thead><tr><th>Order time</th><th>Amount source</th><th>VMQ collected</th><th>Origin amount</th><th>Origin order</th><th>Origin status</th><th>Local state</th><th>Note</th><th>Channel</th><th>Actions</th></tr></thead><tbody id="ordersRows"></tbody></table></div><div id="ordersDetail" class="hidden" style="margin-top:16px"></div></div></div></section>
     <section id="analyticsView" class="hidden"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Visitor analytics</p><h1 id="analyticsTitle">Select a site</h1></div><select id="analyticsSite" class="right"></select><button id="analyticsRefresh">Refresh</button><button id="analyticsExport" class="secondary">Export CSV</button></div></div><div class="body"><div id="analyticsStatus" class="status"></div><div id="analyticsStats" class="summary"></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>Visits</th><th>Last visit</th><th>Device</th><th>Page views</th><th>Interactions</th></tr></thead><tbody id="visitorRows"></tbody></table></div></div></div></section>
     <section id="auditView" class="hidden"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Audit logs</p><h1 id="auditTitle">Select a site</h1></div><select id="auditSite" class="right"></select><button id="auditRefresh">Refresh</button><select id="auditExportFormat"><option value="json">JSON (full)</option><option value="csv">CSV (summary)</option></select><button id="auditExport" class="secondary">Download</button><button id="auditClear" class="danger">Clear all</button></div></div><div class="body"><p class="warning">Audit records may contain authentication data, form submissions, tokens, and other sensitive content. Access is restricted to authenticated administrators. Clearing records is permanent.</p><div class="row" style="margin:14px 0"><label class="field">Status<input id="auditStatusFilter" placeholder="200"></label><label class="field">Method<input id="auditMethodFilter" placeholder="POST"></label><label class="field">Path<input id="auditPathFilter" placeholder="/api/"></label><label class="field">Type<select id="auditTypeFilter"><option value="">All types</option><option value="xhr">XHR / API</option><option value="document">HTML document</option><option value="js">JavaScript (JS)</option><option value="css">CSS</option><option value="image">Image</option><option value="font">Font</option><option value="media">Media</option><option value="other">Other</option></select></label><label class="field"><input id="auditHideStatic" type="checkbox"> Hide static</label><div class="actions"><button id="auditFilter">Apply filters</button></div></div><div id="auditStatus" class="status"></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Type</th><th>Status</th><th>Duration</th><th>Bytes</th><th></th></tr></thead><tbody id="auditRows"></tbody></table></div></div></div></section>
     <section id="helpView" class="hidden"><div class="card"><div class="header"><div class="actions"><div><p class="eyebrow">Help</p><h1>Configuration guide</h1></div><button id="helpBack" class="secondary">Back to sites</button></div></div><div class="body"><nav id="helpContents" class="actions" aria-label="Guide topics"></nav><div id="helpContent"></div></div></div></section>
@@ -224,7 +224,7 @@ en: {
 "nav.sites":"Sites","nav.analytics":"Visitor Analytics","nav.audit":"Audit Logs","nav.help":"User guide","nav.global":"Global settings","nav.logout":"Sign out",
 "nav.orders":"Orders",
 "orders.eyebrow":"Payments","orders.title":"Payment orders","orders.hint":"One row per recharge: what VMQ collected, what we paid to the origin, and the phone task state. Origin status is read from the origin order API.","orders.time":"Order time","orders.source":"Amount source","orders.collected":"VMQ collected","orders.originAmount":"Origin amount","orders.originOrder":"Origin order","orders.originStatus":"Origin status","orders.localState":"Local state","orders.channel":"Channel","orders.loading":"Loading orders…","orders.empty":"No recharge orders yet.","orders.loaded":"Orders loaded.","orders.failed":"Could not load orders: {message}",
-"orders.search":"Search","orders.searchPlaceholder":"Order no. / origin order / amount","orders.filterState":"Local state","orders.filterOrigin":"Origin status","orders.all":"All","orders.rows":"Rows","orders.actions":"Actions","orders.verify":"Check origin","orders.verifyAll":"Check origin status","orders.detail":"Details","orders.detailHint":"Every step recorded for this recharge, newest last.","orders.noEvents":"No events recorded yet.","orders.retry":"Retry","orders.retryConfirm":"Retry this recharge? An existing origin order is reused; a new one is only created when the job never produced a QR or phone task.","orders.retrySent":"Retry requested: {status}","orders.verifying":"Checking origin order…","orders.verified":"Origin status: {status}","orders.verifiedAll":"Checked {count} orders.","orders.export":"Export CSV","orders.summary":"Summary: {total} rows · collected {collected} · completed {completed} · failed {failed} · other {pending}","orders.retryAll":"Retry failed","orders.retryAllConfirm":"Retry {count} failed or pending orders? Existing origin orders are reused.","orders.retryAllDone":"Retry finished for {count} orders.","orders.retryAllEmpty":"No failed or pending orders in the current filter.","orders.copy":"Copy","orders.copied":"Copied {label}.","orders.copyFailed":"Copy failed: {label}","orders.autoRefresh":"Auto refresh (30s)","orders.raw":"Raw record","orders.copyJson":"Copy JSON","orders.note":"Note","orders.onlyErrors":"Only errors","orders.balanceAlert":"{count} recharge order(s) failed because the origin merchant account has insufficient balance. Top up the origin merchant account, then retry these orders.",
+"orders.awaitingQrImage":"Awaiting QR screenshot","orders.search":"Search","orders.searchPlaceholder":"Order no. / origin order / amount","orders.filterState":"Local state","orders.filterOrigin":"Origin status","orders.all":"All","orders.rows":"Rows","orders.actions":"Actions","orders.verify":"Check origin","orders.verifyAll":"Check origin status","orders.detail":"Details","orders.detailHint":"Every step recorded for this recharge, newest last.","orders.noEvents":"No events recorded yet.","orders.retry":"Retry","orders.retryConfirm":"Retry this recharge? An existing origin order is reused; a new one is only created when the job never produced a QR or phone task.","orders.retrySent":"Retry requested: {status}","orders.verifying":"Checking origin order…","orders.verified":"Origin status: {status}","orders.verifiedAll":"Checked {count} orders.","orders.export":"Export CSV","orders.summary":"Summary: {total} rows · collected {collected} · completed {completed} · failed {failed} · other {pending}","orders.retryAll":"Retry failed","orders.retryAllConfirm":"Retry {count} failed or pending orders? Existing origin orders are reused.","orders.retryAllDone":"Retry finished for {count} orders.","orders.retryAllEmpty":"No failed or pending orders in the current filter.","orders.copy":"Copy","orders.copied":"Copied {label}.","orders.copyFailed":"Copy failed: {label}","orders.autoRefresh":"Auto refresh (30s)","orders.raw":"Raw record","orders.copyJson":"Copy JSON","orders.note":"Note","orders.onlyErrors":"Only errors","orders.balanceAlert":"{count} recharge order(s) failed because the origin merchant account has insufficient balance. Top up the origin merchant account, then retry these orders.",
 "sites.eyebrow":"Proxy","sites.title":"Managed sites","sites.add":"Add site",
 "sites.hint":"Each enabled site has its own prefix, rewrite rules, visitor data, and optional request/response audit probe.",
 "sites.none":"No sites configured.",
@@ -380,7 +380,7 @@ zh: {
 "nav.sites":"站点","nav.analytics":"访客分析","nav.audit":"审计日志","nav.help":"使用说明","nav.global":"全局设置","nav.logout":"退出登录",
 "nav.orders":"订单",
 "orders.eyebrow":"支付","orders.title":"支付订单","orders.hint":"一笔充值一行：VMQ 实收、我们给原站付的金额、手机任务状态。原站状态直接从原站订单接口回查。","orders.time":"下单时间","orders.source":"金额来源","orders.collected":"VMQ 实收","orders.originAmount":"原站金额","orders.originOrder":"原站订单","orders.originStatus":"原站状态","orders.localState":"本地状态","orders.channel":"渠道","orders.loading":"正在读取订单…","orders.empty":"还没有充值订单。","orders.loaded":"订单已读取。","orders.failed":"读取订单失败：{message}",
-"orders.search":"搜索","orders.searchPlaceholder":"订单号 / 原站订单 / 金额","orders.filterState":"本地状态","orders.filterOrigin":"原站状态","orders.all":"全部","orders.rows":"条数","orders.actions":"操作","orders.verify":"回查","orders.verifyAll":"回查原站状态","orders.detail":"详情","orders.detailHint":"这笔充值记录的全部步骤，最新事件在最后。","orders.noEvents":"暂无事件记录。","orders.retry":"重试","orders.retryConfirm":"确定重试这笔充值？已有原站订单会复用；只有从未生成二维码或手机任务时才允许新建原站订单。","orders.retrySent":"已提交重试：{status}","orders.verifying":"正在回查原站订单…","orders.verified":"原站状态：{status}","orders.verifiedAll":"已回查 {count} 笔订单。","orders.export":"导出 CSV","orders.summary":"汇总：{total} 笔 · 实收 {collected} · 已完成 {completed} · 失败 {failed} · 其他 {pending}","orders.retryAll":"批量重试失败","orders.retryAllConfirm":"确定重试 {count} 笔失败或待处理订单？已有原站订单会复用。","orders.retryAllDone":"已处理 {count} 笔重试。","orders.retryAllEmpty":"当前筛选下没有失败或待处理的订单。","orders.copy":"复制","orders.copied":"已复制{label}。","orders.copyFailed":"复制失败：{label}","orders.autoRefresh":"自动刷新（30 秒）","orders.raw":"原始记录","orders.copyJson":"复制 JSON","orders.note":"提示","orders.onlyErrors":"只看有错误","orders.balanceAlert":"{count} 笔原站充值因「商户余额不足」失败。请先给原站商户账户充值，再重试这些订单。",
+"orders.awaitingQrImage":"待付款码截图","orders.search":"搜索","orders.searchPlaceholder":"订单号 / 原站订单 / 金额","orders.filterState":"本地状态","orders.filterOrigin":"原站状态","orders.all":"全部","orders.rows":"条数","orders.actions":"操作","orders.verify":"回查","orders.verifyAll":"回查原站状态","orders.detail":"详情","orders.detailHint":"这笔充值记录的全部步骤，最新事件在最后。","orders.noEvents":"暂无事件记录。","orders.retry":"重试","orders.retryConfirm":"确定重试这笔充值？已有原站订单会复用；只有从未生成二维码或手机任务时才允许新建原站订单。","orders.retrySent":"已提交重试：{status}","orders.verifying":"正在回查原站订单…","orders.verified":"原站状态：{status}","orders.verifiedAll":"已回查 {count} 笔订单。","orders.export":"导出 CSV","orders.summary":"汇总：{total} 笔 · 实收 {collected} · 已完成 {completed} · 失败 {failed} · 其他 {pending}","orders.retryAll":"批量重试失败","orders.retryAllConfirm":"确定重试 {count} 笔失败或待处理订单？已有原站订单会复用。","orders.retryAllDone":"已处理 {count} 笔重试。","orders.retryAllEmpty":"当前筛选下没有失败或待处理的订单。","orders.copy":"复制","orders.copied":"已复制{label}。","orders.copyFailed":"复制失败：{label}","orders.autoRefresh":"自动刷新（30 秒）","orders.raw":"原始记录","orders.copyJson":"复制 JSON","orders.note":"提示","orders.onlyErrors":"只看有错误","orders.balanceAlert":"{count} 笔原站充值因「商户余额不足」失败。请先给原站商户账户充值，再重试这些订单。",
 "sites.eyebrow":"代理","sites.title":"站点管理","sites.add":"添加站点",
 "sites.hint":"每个已启用站点都有各自的代理域名或旧路径前缀、改写规则、访客数据，以及可选的请求/响应审计探针。",
 "sites.none":"尚未配置站点。",
@@ -573,7 +573,7 @@ en: [
   { h: "VMQ settlement → original-site recharge", items: [
     "<b>Two payments, in the right order.</b> The VMQ checkout QR is for the customer to pay us. It is never sent to the phone. Only after VMQ sends a signed settlement callback with a matching amount does the server create a real order at the original site, resolve that order's cashier QR, and dispatch it to the phone agent.",
     "<b>Enable it:</b> Edit site → Payment automation → Original-site recharge after VMQ settlement. Turn on Enable original-site recharge, set the original order API URL, and enter only the <i>name</i> of the server environment variable that holds the original-site access token (for example <code>IH_ORIGIN_8888_TOKEN</code>). Put the real token in the server environment file; never paste it into this page.",
-    "<b>8888ok example:</b> order URL <code>https://8888ok.cc/api/v1/payment/orders</code>; body <code>{\"amount\":\"{{amount}}\",\"payment_type\":\"alipay\",\"order_type\":\"balance\",\"is_mobile\":false,\"payment_source\":\"hosted_redirect\",\"return_url\":\"https://8888ok.cc/payment/result\"}</code>; order reference path <code>out_trade_no</code>; order ID path <code>order_id</code>; pay URL path <code>pay_url</code>; paid amount path <code>pay_amount</code>. Because 8888ok returns a cashier page instead of a QR string, also set QR API URL <code>https://api.zxspro.cn/api/order/qrcode</code> and order ID regex <code>/pay/([^/?#]+)</code>.",
+    "<b>8888ok example:</b> order URL <code>https://8888ok.cc/api/v1/payment/orders</code>; body <code>{\"amount\":\"{{amount}}\",\"payment_type\":\"alipay\",\"order_type\":\"balance\",\"is_mobile\":false,\"payment_source\":\"hosted_redirect\",\"return_url\":\"https://8888ok.cc/payment/result\"}</code>; order reference path <code>out_trade_no</code>; order ID path <code>order_id</code>; pay URL path <code>pay_url</code>; paid amount path <code>pay_amount</code>. For legacy XPAY orders only, set QR API URL <code>https://api.zxspro.cn/api/order/qrcode</code> and order ID regex <code>/pay/([^/?#]+)</code>. Official Alipay checkout links without a QR are marked as awaiting a QR image. Crop the payment QR in your desktop browser and select the image in the order details. Do not sign in for this workflow.",
     "<b>Amount control:</b> Use the VMQ settled amount keeps the same amount, Amount multiplier scales it, and Use a fixed amount always charges that amount. Minimum recharge amount rejects an order that is too small; 8888ok requires at least <code>1.00</code>. The amount the phone finally pays may be a few cents higher because the cashier adds its own fee — the page shows the real <code>pay_amount</code>.",
     "<b>Test safely:</b> click Test original-site recharge with amount <code>1.00</code>. This creates a real but unpaid order at the original site and sends the resolved QR to the phone; it does not move money. Open Load recent recharge jobs to see the origin order reference, cashier order ID, QR status and errors. A retry reuses the order already created, so it will not create a second real order.",
     "<b>What success means:</b> a completed recharge job only means the original-site QR was created and handed to the phone. Money has moved only when the phone pays that QR and the original site credits the account. Check the original site balance separately."
@@ -700,7 +700,7 @@ zh: [
   { h: "VMQ 到账 → 原站充值", items: [
     "<b>两笔付款，顺序不能反。</b>VMQ 收银台二维码是顾客付给我们的第一笔钱，永远不会下发给手机。只有 VMQ 发来签名到账回调、金额也匹配后，服务器才去原站创建真实充值订单，解析原站收银台的真实二维码，再交给手机助手。",
     "<b>怎么开启：</b>编辑站点 → 支付自动化 → VMQ 到账后再给原站充值。打开“开启原站充值”，填原站下单接口 URL；Token 这里只填服务器环境变量的<i>名字</i>（例如 <code>IH_ORIGIN_8888_TOKEN</code>），真实 Token 放在服务器的环境变量文件里，绝对不要粘贴到这个页面。",
-    "<b>8888ok 示例：</b>下单 URL 填 <code>https://8888ok.cc/api/v1/payment/orders</code>；请求体填 <code>{\"amount\":\"{{amount}}\",\"payment_type\":\"alipay\",\"order_type\":\"balance\",\"is_mobile\":false,\"payment_source\":\"hosted_redirect\",\"return_url\":\"https://8888ok.cc/payment/result\"}</code>；订单号路径 <code>out_trade_no</code>；订单 ID 路径 <code>order_id</code>；支付页路径 <code>pay_url</code>；实付金额路径 <code>pay_amount</code>。因为 8888ok 返回的是收银台页面而不是二维码字符串，还要填二维码接口 <code>https://api.zxspro.cn/api/order/qrcode</code> 和订单 ID 正则 <code>/pay/([^/?#]+)</code>。",
+    "<b>8888ok 示例：</b>下单 URL 填 <code>https://8888ok.cc/api/v1/payment/orders</code>；请求体填 <code>{\"amount\":\"{{amount}}\",\"payment_type\":\"alipay\",\"order_type\":\"balance\",\"is_mobile\":false,\"payment_source\":\"hosted_redirect\",\"return_url\":\"https://8888ok.cc/payment/result\"}</code>；订单号路径 <code>out_trade_no</code>；订单 ID 路径 <code>order_id</code>；支付页路径 <code>pay_url</code>；实付金额路径 <code>pay_amount</code>。只有旧 XPAY 模式才需要填二维码接口 <code>https://api.zxspro.cn/api/order/qrcode</code> 和订单 ID 正则 <code>/pay/([^/?#]+)</code>。官方支付宝链接没有直接返回二维码时，订单会标为待付款码截图。在电脑端裁剪已经显示的付款码，再到订单详情选择图片；这一步不要求登录支付宝。",
     "<b>金额怎么控：</b>“跟随 VMQ 到账金额”就是同额；“金额倍数”按到账金额乘；“固定金额”永远下这个数。“最低充值金额”会拦掉太小的订单，8888ok 最低是 <code>1.00</code>。手机最后实付可能多几毛，因为收银台自己加了手续费，页面显示的是真实 <code>pay_amount</code>。",
     "<b>安全测试：</b>金额填 <code>1.00</code>，点“测试原站充值”。它会在原站创建一笔真实但未支付的订单，并把解析出的二维码下发给手机，不会真的扣钱。点“读取最近原站充值任务”可以看原站订单号、收银台订单 ID、二维码状态和报错。失败后重试会复用已经创建的原站订单，不会重复下单。",
     "<b>“成功”是什么意思：</b>充值任务完成只代表原站二维码已经创建并交给手机。只有手机真的付了这笔二维码、原站账户余额增加，钱才算到账。请另外去原站核对余额。"
@@ -1553,7 +1553,7 @@ function renderOrders(){
     if(balance.length){alert.textContent=t("orders.balanceAlert",{count:balance.length});alert.classList.remove("hidden");}
     else{alert.textContent="";alert.classList.add("hidden");}
   }
-  box.innerHTML=rows.length?rows.map(row=>`<tr><td>${esc(orderTime(row.created_at))}</td><td>${esc(row.amount_source||"")}</td><td>${esc(row.paid_amount||row.amount||"")}</td><td>${esc(row.pay_amount||"")}</td><td><code>${esc(row.origin_order_ref||"")}</code></td><td>${esc(row.origin_status||"—")}</td><td>${esc(row.status||"")}</td><td class="${row.error?"status error":""}" title="${esc(row.error||"")}">${esc(row.error?String(row.error).slice(0,70)+(String(row.error).length>70?"…":""):"—")}</td><td>${esc(row.channel||"")}</td><td class="actions"><button type="button" class="secondary" data-order-verify="${esc(row.id)}">${esc(t("orders.verify"))}</button><button type="button" class="secondary" data-order-detail="${esc(row.id)}">${esc(t("orders.detail"))}</button><button type="button" class="secondary" data-order-copy="${esc(row.id)}">${esc(t("orders.copy"))}</button>${["failed","awaiting_dispatch"].includes(row.status)?`<button type="button" data-order-retry="${esc(row.id)}">${esc(t("orders.retry"))}</button>`:""}</td></tr>`).join(""):`<tr><td colspan="10">${esc(t("orders.empty"))}</td></tr>`;
+  box.innerHTML=rows.length?rows.map(row=>`<tr><td>${esc(orderTime(row.created_at))}</td><td>${esc(row.amount_source||"")}</td><td>${esc(row.paid_amount||row.amount||"")}</td><td>${esc(row.pay_amount||"")}</td><td><code>${esc(row.origin_order_ref||"")}</code></td><td>${esc(row.origin_status||"—")}</td><td>${esc(row.status==="awaiting_qr_image"?t("orders.awaitingQrImage"):row.status||"")}</td><td class="${row.error?"status error":""}" title="${esc(row.error||"")}">${esc(row.error?String(row.error).slice(0,70)+(String(row.error).length>70?"…":""):"—")}</td><td>${esc(row.channel||"")}</td><td class="actions"><button type="button" class="secondary" data-order-verify="${esc(row.id)}">${esc(t("orders.verify"))}</button><button type="button" class="secondary" data-order-detail="${esc(row.id)}">${esc(t("orders.detail"))}</button><button type="button" class="secondary" data-order-copy="${esc(row.id)}">${esc(t("orders.copy"))}</button>${["failed","awaiting_dispatch"].includes(row.status)?`<button type="button" data-order-retry="${esc(row.id)}">${esc(t("orders.retry"))}</button>`:""}</td></tr>`).join(""):`<tr><td colspan="10">${esc(t("orders.empty"))}</td></tr>`;
   box.querySelectorAll("[data-order-verify]").forEach(b=>b.onclick=()=>verifyOrder(b.dataset.orderVerify));
   box.querySelectorAll("[data-order-detail]").forEach(b=>b.onclick=()=>showOrderDetail(b.dataset.orderDetail));
   box.querySelectorAll("[data-order-copy]").forEach(b=>b.onclick=()=>copyOrder(b.dataset.orderCopy));
@@ -1595,13 +1595,98 @@ async function retryOrder(id,fresh){
     await loadOrders(false,false);
   }catch(error){$('ordersStatus').textContent=t('orders.failed',{message:error.message});}
 }
+function showLocalPaymentQr(box,row){
+  if(row.status!=="awaiting_qr_image")return;
+  const zh=LANG==="zh";
+  const terminal=["COMPLETED","PAID","CLOSED","EXPIRED","REFUNDED","CANCELLED","CANCELED"].includes(String(row.origin_status||"").toUpperCase());
+  const rawExpiry=String(row.expires_at||"");
+  const expires=/^\d{10,13}$/.test(rawExpiry)?Number(rawExpiry)*(rawExpiry.length===10?1000:1):Date.parse(rawExpiry);
+  const expired=Number.isFinite(expires)&&expires<=Date.now();
+  const panel=document.createElement("section");
+  panel.className="form-section";
+  const title=document.createElement("h3");
+  title.textContent=zh?"支付宝付款码 · 本地截图":"Alipay payment QR · Local screenshot";
+  panel.appendChild(title);
+  const help=document.createElement("p");
+  help.className="hint";
+  help.textContent=terminal||expired
+    ?(zh?"该订单已支付、关闭或过期，不能再用此截图付款。":"This order is paid, closed, or expired. Do not pay using a screenshot.")
+    :(zh?"只选择这笔原站订单的付款二维码截图，不要用登录二维码。图片会作为任务推送到手机，由手机端自动扫图，无需后台识别。请在手机上核对收款方和应付金额。":"Select only the payment QR screenshot for this origin order, not a login QR. The image is sent as a task and the phone scans it automatically, no server-side decoding. Verify the recipient and amount on your phone.");
+  panel.appendChild(help);
+  if(!terminal&&!expired){
+    const amount=document.createElement("p");
+    amount.textContent=(zh?"原站记录的应付金额：":"Amount recorded by the origin: ")+(row.pay_amount||"—")+" CNY";
+    panel.appendChild(amount);
+    const file=document.createElement("input");
+    file.type="file";
+    file.accept="image/png,image/jpeg,image/webp";
+    file.setAttribute("aria-label",title.textContent);
+    const preview=document.createElement("img");
+    preview.alt=zh?"本地付款二维码截图":"Local payment QR screenshot";
+    preview.style.cssText="display:none;max-width:min(100%,480px);height:auto;margin-top:12px";
+    const message=document.createElement("p");
+    message.setAttribute("role","status");
+    let readId=0;
+    file.onchange=()=>{
+      const id=++readId;
+      preview.removeAttribute("src");preview.style.display="none";message.textContent="";
+      const image=file.files[0];if(!image)return;
+      if(!["image/png","image/jpeg","image/webp"].includes(image.type)||image.size>5*1024*1024){
+        message.textContent=zh?"请选择 5 MB 以内的 PNG、JPEG 或 WebP 图片。":"Choose a PNG, JPEG, or WebP up to 5 MB.";return;
+      }
+      const reader=new FileReader();
+      reader.onload=()=>{if(id===readId&&panel.isConnected){preview.src=reader.result;preview.style.display="block";}};
+      reader.onerror=()=>{if(id===readId)message.textContent=zh?"无法读取图片。":"Could not read the image.";};
+      preview.onerror=()=>{preview.style.display="none";message.textContent=zh?"无法显示图片。":"Could not display the image.";};
+      reader.readAsDataURL(image);
+    };
+    const send=document.createElement("button");
+    send.type="button";
+    send.className="secondary";
+    send.disabled=true;
+    send.textContent=zh?"派发到手机扫描":"Send image to phone";
+    let payloadUrl="";
+    file.addEventListener("change",()=>{
+      send.disabled=true;payloadUrl="";message.textContent="";
+      const image=file.files&&file.files[0];
+      if(!image||!panel.isConnected)return;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        if(!panel.isConnected)return;
+        payloadUrl=String(reader.result||"");
+        if(payloadUrl.length>2000000){message.textContent=zh?"图片过大（需小于约 1.5 MB），请裁剪到二维码区域。":"Image too large (keep under ~1.5 MB). Crop to the QR area.";return;}
+        send.disabled=false;
+      };
+      reader.onerror=()=>{message.textContent=zh?"无法读取图片。":"Could not read the image.";};
+      reader.readAsDataURL(image);
+    });
+    send.onclick=async()=>{
+      if(!payloadUrl)return;
+      send.disabled=true;
+      send.textContent=zh?"正在派发…":"Sending…";
+      try{
+        const data=await api("/api/payments/recharge/"+encodeURIComponent(row.id)+"/qr",{method:"POST",body:JSON.stringify({qr_image:payloadUrl})});
+        const job=data.data||{};
+        message.textContent=(zh?"已提交：":"Submitted: ")+(job.status||"")+(job.task_id?(zh?"，已推送到手机":" , task queued for phone"):(zh?"，未生成手机任务，请检查站点派发开关":" , no phone task, check dispatch switch"));
+        await loadOrders(false,false);
+      }catch(error){
+        message.textContent=(zh?"派发失败：":"Dispatch failed: ")+error.message;
+        send.disabled=false;
+      }finally{send.textContent=zh?"派发到手机扫描":"Send image to phone";}
+    };
+    panel.append(file,message,preview,send);
+  }
+  box.querySelector(".body").prepend(panel);
+  return panel;
+}
 function showOrderDetail(id){
   const row=orderRows.find(item=>item.id===id);if(!row)return;
   const box=$("ordersDetail");box.classList.remove("hidden");
   const events=(row.events||[]).map(event=>`<li><code>${esc(orderTime(event.at))}</code> ${esc(event.type||"")} ${esc([event.status,event.code,event.message,event.amount,event.origin_order_ref].filter(Boolean).join(" · "))}</li>`).join("");
   box.innerHTML=`<div class="header"><div class="actions"><div><p class="eyebrow">${esc(t("orders.detail"))}</p><h3>${esc(row.origin_order_ref||row.pay_id||row.id)}</h3></div><div class="actions"><button type="button" class="secondary" data-copy-order-json>${esc(t("orders.copyJson"))}</button><button type="button" class="secondary" data-close-order-detail>${esc(t("common.close"))}</button></div></div></div><div class="body"><p class="hint">${esc(t("orders.detailHint"))}</p><p>${esc(row.error||"")}</p><ul>${events||`<li>${esc(t("orders.noEvents"))}</li>`}</ul><details><summary>${esc(t("orders.raw"))}</summary><pre style="white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(row,null,2))}</pre></details></div>`;
   box.querySelector("[data-copy-order-json]").onclick=()=>copyText(JSON.stringify(row,null,2),t("orders.copyJson"));
-  box.querySelector("[data-close-order-detail]").onclick=()=>box.classList.add("hidden");
+  const qrPanel=showLocalPaymentQr(box,row);
+  box.querySelector("[data-close-order-detail]").onclick=()=>{if(qrPanel)qrPanel.remove();box.classList.add("hidden");};
   box.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function exportOrders(){
