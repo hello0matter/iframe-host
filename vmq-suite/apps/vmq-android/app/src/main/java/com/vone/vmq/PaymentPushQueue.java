@@ -12,7 +12,7 @@ import java.util.List;
 public final class PaymentPushQueue {
     private static final String DB_NAME = "payment_push_queue.db";
     private static final int DB_VERSION = 1;
-    private static final int MAX_ATTEMPTS = 10;
+    private static final int MAX_ATTEMPTS = 40;
 
     private PaymentPushQueue() {}
 
@@ -22,12 +22,20 @@ public final class PaymentPushQueue {
     }
 
     public static Item enqueueItem(Context context, int type, String price) {
+        return enqueueItem(context, type, price, System.currentTimeMillis());
+    }
+
+    /**
+     * @param eventAt 通知原始发生时间。补扫通知时使用通知的 postTime，
+     *                这样签名和幂等键与服务端看到的事件时间一致。
+     */
+    public static Item enqueueItem(Context context, int type, String price, long eventAt) {
         if (TextUtils.isEmpty(price)) {
             return null;
         }
         SQLiteDatabase db = helper(context).getWritableDatabase();
         android.content.ContentValues values = new android.content.ContentValues();
-        long createdAt = System.currentTimeMillis();
+        long createdAt = eventAt > 0 ? eventAt : System.currentTimeMillis();
         values.put("pay_type", type);
         values.put("price", price);
         values.put("created_at", createdAt);
@@ -65,6 +73,15 @@ public final class PaymentPushQueue {
             cursor.close();
         }
         return items;
+    }
+
+    /** Drop events the server would reject anyway (older than the 24h push window). */
+    public static int pruneExpired(Context context, long maxAgeMs) {
+        long cutoff = System.currentTimeMillis() - Math.max(0L, maxAgeMs);
+        return helper(context).getWritableDatabase().delete(
+                "payment_push",
+                "created_at < ?",
+                new String[]{String.valueOf(cutoff)});
     }
 
     public static void markSuccess(Context context, long id) {

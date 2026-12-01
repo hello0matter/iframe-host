@@ -49,6 +49,10 @@ public class PaymentPushWorker extends Worker {
             return Result.retry();
         }
 
+        int expired = PaymentPushQueue.pruneExpired(context, 23L * 60L * 60L * 1000L);
+        if (expired > 0) {
+            LogStore.i(context, TAG, "Dropped " + expired + " payment push(es) older than the server window");
+        }
         List<PaymentPushQueue.Item> items = PaymentPushQueue.pending(context, BATCH_SIZE);
         if (items.isEmpty()) {
             return Result.success();

@@ -107,6 +107,14 @@ public class AgentService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 从最近任务里划掉后继续轮询；root 常驻脚本还会兜底拉起。
+        AgentLog.add("任务被移除，尝试自动重启");
+        start(getApplicationContext());
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public IBinder onBind(Intent intent) {
         return null;
     }

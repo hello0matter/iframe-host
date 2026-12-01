@@ -162,6 +162,21 @@
                         android:textColor="@color/modernTextPrimary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_replay"
+                        android:layout_width="0dp"
+                        android:layout_height="46dp"
+                        android:layout_marginLeft="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_outline_button"
+                        android:minHeight="0dp"
+                        android:onClick="replayNotifications"
+                        android:text="补扫通知"
+                        android:textAllCaps="false"
+                        android:textColor="@color/modernTextPrimary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 

@@ -147,10 +147,16 @@ public class NeNotificationService2 extends NotificationListenerService {
         }
     };
     private static final long DEDUP_WINDOW_MS = 5000; // 5秒去重窗口
+    /** VMQ 服务端只接受 24 小时内的补报；留 1 小时余量。 */
+    private static final long REPLAY_WINDOW_MS = 23L * 60L * 60L * 1000L;
+    private static volatile NeNotificationService2 instance;
+    private String currentNotificationKey = "";
+    private long currentEventAt = 0L;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         Log.d(TAG, "Service onCreate");
         LogStore.i(this, TAG, "通知监听服务创建");
 
@@ -511,6 +517,16 @@ public class NeNotificationService2 extends NotificationListenerService {
             LogStore.i(this, TAG, sourceTag + " 通知：标题=" + (TextUtils.isEmpty(title) ? "(无标题)" : Redactor.redact(title)) + "，内容=[已脱敏]");
         }
 
+        // 跨进程/重启去重：同一条通知（同 key 同 postTime）只处理一次。
+        // 通知栏补扫、监听重连都会重放活动通知，这里保证不会重复上报。
+        if (NotificationDedup.isDuplicate(this, sbn.getKey(), postTime)) {
+            Log.d(TAG, "⏭ 持久去重跳过 [" + pkg + "] key=" + sbn.getKey());
+            LogStore.d(this, TAG, "持久去重跳过通知 [" + pkg + "] key=" + sbn.getKey());
+            return;
+        }
+        currentNotificationKey = sbn.getKey() == null ? "" : sbn.getKey();
+        currentEventAt = postTime;
+
         // ==================== 业务处理 ====================
         // 读取最新配置
         host = SecurePrefs.getHost(this);
@@ -676,15 +692,23 @@ public class NeNotificationService2 extends NotificationListenerService {
         }
 
         String priceText = price.trim();
-        PaymentPushQueue.Item item = PaymentPushQueue.enqueueItem(this, type, priceText);
+        long eventAt = currentEventAt > 0 ? currentEventAt : System.currentTimeMillis();
+        if (NotificationDedup.isSameAmountUpdate(this, currentNotificationKey, eventAt, priceText)) {
+            Log.d(TAG, "⏭ 同金额通知更新，跳过重复上报: " + priceText);
+            LogStore.d(this, TAG, "同金额通知更新，跳过重复上报: " + priceText);
+            return;
+        }
+        PaymentPushQueue.Item item = PaymentPushQueue.enqueueItem(this, type, priceText, eventAt);
         if (item == null) {
             Log.e(TAG, "推送失败: 本地队列写入失败");
             LogStore.e(this, TAG, "推送失败: 本地队列写入失败");
             showToast("❌ 收款上报队列写入失败");
             return;
         }
+        NotificationDedup.mark(this, currentNotificationKey, eventAt, priceText);
         PaymentPushWorker.enqueue(this);
-        LogStore.i(this, TAG, "Payment push queued, id=" + item.id + ", type=" + type + ", price=" + priceText);
+        LogStore.i(this, TAG, "Payment push queued, id=" + item.id + ", type=" + type
+                + ", price=" + priceText + ", eventAt=" + eventAt);
         showToast("收款已捕获，正在立即上报…");
 
         final String targetHost = host;
@@ -725,7 +749,10 @@ public class NeNotificationService2 extends NotificationListenerService {
         startForegroundServiceCompat();
         KeepAliveForegroundService.start(this, KeepAliveForegroundService.ACTION_HEALTH_CHECK);
         PaymentPushWorker.enqueue(this);
-        
+        // 手机开机 / 进程被杀 / 通知监听掉线期间产生的收款通知仍留在通知栏，
+        // 连接后主动补扫一次，避免“关机期间的收款没人上报”。
+        mainHandler.postDelayed(() -> replayActiveNotifications("listener-connected"), 1500L);
+
         showToast("V免签监听服务已启动 ✅");
     }
 
@@ -756,6 +783,57 @@ public class NeNotificationService2 extends NotificationListenerService {
         }
     }
 
+    /** Root 脚本 / 广播触发：立即补扫通知栏。 */
+    public static void replayActiveNotifications(Context context, String reason) {
+        NeNotificationService2 service = instance;
+        if (service == null) {
+            LogStore.i(context, TAG, "通知补偿扫描(" + reason + "): 监听服务未连接，跳过");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    requestRebind(new android.content.ComponentName(context, NeNotificationService2.class));
+                } catch (Exception ignored) {
+                }
+            }
+            return;
+        }
+        service.replayActiveNotifications(reason);
+    }
+
+    private void replayActiveNotifications(String reason) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        StatusBarNotification[] active;
+        try {
+            active = getActiveNotifications();
+        } catch (Exception e) {
+            LogStore.w(this, TAG, "通知补偿扫描(" + reason + ")失败: " + e.getMessage());
+            return;
+        }
+        if (active == null || active.length == 0) {
+            LogStore.i(this, TAG, "通知补偿扫描(" + reason + "): 通知栏为空");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        int candidates = 0;
+        int skippedOld = 0;
+        for (StatusBarNotification sbn : active) {
+            if (sbn == null) continue;
+            String pkg = sbn.getPackageName();
+            if (!WECHAT_PACKAGE.equals(pkg) && !ALIPAY_PACKAGE.equals(pkg)) continue;
+            if (now - sbn.getPostTime() > REPLAY_WINDOW_MS) {
+                skippedOld++;
+                continue;
+            }
+            candidates++;
+            try {
+                processNotification(sbn);
+            } catch (Exception e) {
+                LogStore.e(this, TAG, "补扫通知异常: " + e.getMessage(), e);
+            }
+        }
+        LogStore.i(this, TAG, "通知补偿扫描(" + reason + "): 活动通知 " + active.length
+                + " 条，候选 " + candidates + " 条，超时跳过 " + skippedOld + " 条");
+    }
+
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
         if (sbn == null) return;
@@ -773,6 +851,7 @@ public class NeNotificationService2 extends NotificationListenerService {
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
         Log.d(TAG, "Service onDestroy");
         LogStore.w(this, TAG, "通知监听服务销毁");
         isConnected = false;

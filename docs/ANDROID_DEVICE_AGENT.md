@@ -259,3 +259,70 @@ Root 模式不会：
 - 不要把 payment-state.json、callback-state.json、origin-recharge-state.json 提交到仓库。
 - 原站访问 Token 只放服务器环境变量；`origin-recharge-state.json` 会缓存刷新后的 Token，权限必须是 600。
 - 生产环境使用 HTTPS；测试地址才允许 HTTP。
+
+## 10. Root 常驻与离线补报
+
+手机上实际跑着两个 App，职责不同：
+
+| App | 包名 | 作用 |
+|---|---|---|
+| V免签监控端 | `com.vone.vmq.httptest` | 监听微信/支付宝收款通知，上报到 VMQ |
+| IH 支付助手 | `top.hacket.ihagent` | 领取支付任务，打开原站付款页并回填金额 |
+
+两个 App 都必须“一直活着”，否则会漏单。这里有两层保险：系统自己的前台服务/开机广播，以及 Root 常驻脚本。
+
+### 10.1 Root 常驻脚本
+
+脚本位置：`android/root/ih-agents.sh`。安装到手机（Magisk / KernelSU 通用）：
+
+    adb push android/root/ih-agents.sh /data/local/tmp/ih-agents.sh
+    adb shell su -c "cp /data/local/tmp/ih-agents.sh /data/adb/service.d/ih-agents.sh"
+    adb shell su -c "chmod 755 /data/adb/service.d/ih-agents.sh"
+
+之后每次开机，Magisk 会自动执行它，做三件事：
+
+1. 检查 V免签监控端进程，不在就重新拉起；
+2. 检查 IH 支付助手进程，不在就重新拉起；
+3. 开机后触发一次通知栏补扫，把离线期间留下的收款通知补报上去。
+
+脚本日志在 `/data/local/tmp/ih-agents.log`，看到下面这行说明守护已经生效：
+
+    restart top.hacket.ihagent
+
+它只负责“把 App 拉起来”，不修改支付金额、不代替用户付款。
+
+### 10.2 离线补报是怎么做的
+
+Android 的通知监听有两个特点：
+
+- App 进程被杀、或通知监听掉线时，`onNotificationPosted` 不会触发；
+- 但通知本身可能还留在通知栏里，可以通过 `getActiveNotifications()` 读到。
+
+所以新版 App 在**通知监听重新连接**时（开机、进程重启、掉线重连），会主动扫描一次通知栏：
+
+1. 只处理微信/支付宝的通知；
+2. 只补 23 小时内的通知（VMQ 服务端只接受 24 小时内的补报）；
+3. 用“通知 key + 发布时间”做持久化去重，重启后也不会重复上报；
+4. 补报时使用通知原始时间作为事件时间，服务端仍然能匹配到对应订单。
+
+手动补扫：V免签监控端主界面点 **补扫通知** 按钮；也可以用命令触发：
+
+    adb shell am broadcast -a com.vone.vmq.action.REPLAY       -n com.vone.vmq.httptest/com.vone.vmq.ReplayReceiver
+
+补扫结果会写进 App 的运行日志，格式类似：
+
+    通知补偿扫描(manual): 活动通知 5 条，候选 0 条，超时跳过 0 条
+
+候选为 0 表示通知栏里没有微信/支付宝的收款通知，不是补扫失败。
+
+### 10.3 一个必须知道的边界
+
+如果手机**全程关机**，而且支付宝在开机后也没有把那条收款通知重新推到通知栏，那么手机上根本不存在这条消息。任何 App（包括 Root 常驻）都读不到它，补扫也无能为力。
+
+这种情况只能：
+
+- 打开支付宝 → 账单，人工核对这笔到账；
+- 在 VMQ 后台补单，或按后台提示处理；
+- 或者以后接入“账单页面自动读取”的兜底方案（属于另一个功能，当前版本没有做）。
+
+Root 常驻解决的是“App 被杀/没起来/通知还在但没人处理”，不能凭空恢复一条从未到达手机的通知。

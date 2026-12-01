@@ -97,6 +97,16 @@
             android:exported="false"
             android:enabled="true" />
 
+        <!-- root 脚本 / adb 可触发一次通知栏补扫 -->
+        <receiver
+            android:name="com.vone.vmq.ReplayReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="com.vone.vmq.action.REPLAY" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

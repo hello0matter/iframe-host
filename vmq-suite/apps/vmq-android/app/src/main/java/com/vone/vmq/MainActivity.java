@@ -280,6 +280,13 @@ public class MainActivity extends AppCompatActivity{
         });
     }
     //检测监听
+    /** 手动补扫通知栏：手机离线/进程被杀期间留下的收款通知可以在这里补报。 */
+    public void replayNotifications(View v) {
+        LogStore.i(this, TAG, "用户点击补扫通知");
+        NeNotificationService2.replayActiveNotifications(this, "manual");
+        Toast.makeText(this, "已触发通知栏补扫，可在运行日志查看结果", Toast.LENGTH_SHORT).show();
+    }
+
     public void checkPush(View v){
         LogStore.i(this, TAG, "用户点击检测监听，发送测试通知");
 
