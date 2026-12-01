@@ -1474,12 +1474,37 @@ function isTextContentType(contentType) {
 }
 
 function safeAuditHeaders(headers) {
-  const allowed = new Set(["accept", "content-type", "content-length", "origin", "referer", "user-agent", "x-requested-with"]);
+  const allowed = new Set(["accept", "content-type", "content-length", "origin", "referer", "user-agent", "x-requested-with", "sec-fetch-dest"]);
   const result = {};
   for (const [key, value] of Object.entries(headers || {})) {
     if (allowed.has(key.toLowerCase()) && value !== undefined) result[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
   }
   return result;
+}
+
+
+const AUDIT_STATIC_TYPES = new Set(["js", "css", "image", "font", "media", "other"]);
+function auditHeader(headers, name) {
+  if (!headers || typeof headers !== "object") return "";
+  const key = Object.keys(headers).find(candidate => candidate.toLowerCase() === name);
+  return key ? String(headers[key] || "") : "";
+}
+function auditType(row) {
+  const request = row && row.request && typeof row.request === "object" ? row.request : {};
+  const response = row && row.response && typeof row.response === "object" ? row.response : {};
+  const contentType = String(response.content_type || auditHeader(response.headers, "content-type") || "").toLowerCase();
+  const accept = auditHeader(request.headers, "accept").toLowerCase();
+  const destination = auditHeader(request.headers, "sec-fetch-dest").toLowerCase();
+  const requestedWith = auditHeader(request.headers, "x-requested-with").toLowerCase();
+  const path = String(request.path || "").toLowerCase();
+  if (contentType.includes("text/html") || destination === "document") return "document";
+  if (contentType.includes("javascript") || destination === "script" || /\.(?:m?js)$/.test(path)) return "js";
+  if (contentType.includes("text/css") || destination === "style" || /\.css$/.test(path)) return "css";
+  if (contentType.startsWith("image/") || destination === "image" || /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif)$/.test(path)) return "image";
+  if (contentType.startsWith("font/") || /font|woff|ttf|otf|eot/.test(contentType) || destination === "font" || /\.(?:woff2?|ttf|otf|eot)$/.test(path)) return "font";
+  if (contentType.startsWith("audio/") || contentType.startsWith("video/") || /\.(?:mp4|webm|mp3|wav|m4a|m3u8)$/.test(path)) return "media";
+  if (contentType.includes("json") || destination === "empty" || requestedWith || accept.includes("application/json")) return "xhr";
+  return "other";
 }
 
 function createBodyCapture(contentType, maxBytes) {
@@ -1565,26 +1590,42 @@ async function pruneSite(siteId) {
       try { return [JSON.parse(fs.readFileSync(path.join(siteDir(siteId), name), "utf8"))]; } catch { return []; }
     });
   }
-  function list(siteId, options = {}) {
-    const page = Math.max(1, Number(options.page) || 1);
-    const limit = Math.min(200, Math.max(1, Number(options.limit) || 50));
+  function filterRows(siteId, options = {}) {
     const status = String(options.status || "").trim();
     const method = String(options.method || "").trim().toUpperCase();
     const pathText = String(options.path || "").trim().toLowerCase();
-    const rows = readAll(siteId).filter(row =>
-      (!status || String(row.response?.status || "") === status) &&
-      (!method || row.request?.method === method) &&
-      (!pathText || String(row.request?.path || "").toLowerCase().includes(pathText))
-    ).sort((a, b) => b.timestamp - a.timestamp);
+    const type = String(options.type || "").trim().toLowerCase();
+    const hideStatic = String(options.hide_static || "") === "1" || options.hide_static === true;
+    return readAll(siteId).filter(row => {
+      const rowType = auditType(row);
+      return (!status || String(row.response?.status || "") === status) &&
+        (!method || row.request?.method === method) &&
+        (!pathText || String(row.request?.path || "").toLowerCase().includes(pathText)) &&
+        (!type || rowType === type) &&
+        (!hideStatic || !AUDIT_STATIC_TYPES.has(rowType));
+    }).sort((a, b) => b.timestamp - a.timestamp);
+  }
+  function summarize(row) {
+    const { request, response, ...rest } = row;
+    return {
+      ...rest,
+      type: auditType(row),
+      request: { ...request, body: undefined, sample_base64: undefined },
+      response: { ...response, body: undefined, sample_base64: undefined },
+    };
+  }
+  function list(siteId, options = {}) {
+    const page = Math.max(1, Number(options.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(options.limit) || 50));
+    const rows = filterRows(siteId, options);
     const start = (page - 1) * limit;
     return {
-      data: rows.slice(start, start + limit).map(({ request, response, ...row }) => ({
-        ...row,
-        request: { ...request, body: undefined, sample_base64: undefined },
-        response: { ...response, body: undefined, sample_base64: undefined },
-      })),
+      data: rows.slice(start, start + limit).map(summarize),
       total: rows.length, page, limit, storage_bytes: storageUsage(siteId),
     };
+  }
+  function exportRows(siteId, options = {}) {
+    return filterRows(siteId, options);
   }
   function get(siteId, id) {
     try { return JSON.parse(fs.readFileSync(recordFile(siteId, id), "utf8")); } catch { return null; }
@@ -1602,7 +1643,7 @@ async function pruneSite(siteId) {
   function storageUsage(siteId) {
     try { return fs.readdirSync(siteDir(siteId)).reduce((total, name) => total + (fs.statSync(path.join(siteDir(siteId), name)).size || 0), 0); } catch { return 0; }
   }
-  return { write, list, get, remove, clear, storageUsage };
+  return { write, list, exportRows, get, remove, clear, storageUsage };
 }
 
 function parseAuditRecordId(value) {
@@ -2286,6 +2327,32 @@ function main() {
     if (!site) return;
     try { res.json({ ok: true, ...auditStore.list(site.id, req.query) }); }
     catch (e) { res.status(500).json({ ok: false, message: e.message }); }
+  });
+
+  app.get(`${adminBase}/api/sites/:siteId/audit-logs/export`, ensureAuth, (req, res) => {
+    const site = siteFromRequest(config, req, res);
+    if (!site) return;
+    try {
+      const format = String(req.query.format || "json").toLowerCase() === "csv" ? "csv" : "json";
+      const rows = auditStore.exportRows(site.id, req.query);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Audit-Count", String(rows.length));
+      res.setHeader("Content-Disposition", `attachment; filename="${site.id}-audit-${stamp}.${format}"`);
+      if (format === "csv") {
+        const head = ["time", "method", "path", "query", "status", "type", "duration_ms", "request_bytes", "response_bytes", "request_content_type", "response_content_type", "representation"];
+        const cell = value => '"' + String(value == null ? "" : value).replace(/"/g, '""') + '"';
+        const lines = [head.join(",")].concat(rows.map(row => [
+          new Date(row.timestamp).toISOString(), row.request?.method, row.request?.path, row.request?.query,
+          row.response?.status, auditType(row), row.duration_ms, row.request?.bytes, row.response?.bytes,
+          row.request?.content_type, row.response?.content_type, row.response?.representation,
+        ].map(cell).join(",")));
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        return res.send("\uFEFF" + lines.join("\n"));
+      }
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.send(JSON.stringify({ site_id: site.id, exported_at: new Date().toISOString(), total: rows.length, records: rows }, null, 2));
+    } catch (e) { res.status(500).json({ ok: false, message: e.message }); }
   });
 
   app.get(`${adminBase}/api/sites/:siteId/audit-logs/:recordId`, ensureAuth, (req, res) => {
