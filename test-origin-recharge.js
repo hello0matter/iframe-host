@@ -502,6 +502,81 @@ async function main() {
     assert.throws(() => qrOrigin.attachQrImage(awaiting.id, png), { code: 'ORIGIN_QR_NOT_AWAITING' });
   }
 
+  // Resume-to-phone: a paid job stranded at awaiting_qr_image (e.g. created while
+  // auto-screenshot was off) can be re-driven from the panel. A non-expired order
+  // with no phone task is reused; an expired order is replaced with a fresh one.
+  {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    // Case A: non-expired order, auto screenshot off -> resume reuses the order.
+    {
+      const reuseSite = { ...site, payment: normalizePaymentConfig({
+        ...site.payment,
+        recharge: { ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '', auto_screenshot: false },
+      }) };
+      const reusePayment = createPaymentService({ stateFile: path.join(tmp, 'resume-a-payment.json'), getSites: () => [reuseSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+      let orderCount = 0;
+      const reuseOrigin = createOriginRechargeService({
+        stateFile: path.join(tmp, 'resume-a-origin.json'),
+        getSites: () => [reuseSite],
+        paymentService: reusePayment,
+        env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+        fetchImpl: async (url) => {
+          if (url.includes('/payment/orders')) { orderCount += 1; return response({ code: 0, data: {
+            order_id: 9600, out_trade_no: 'QR-RESUME-A', pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?mock=A', expires_at: '2027-12-01T00:00:00Z',
+          } }); }
+          return response({ code: 404 }, url, 404);
+        },
+      });
+      const awaitingA = await reuseOrigin.process(reuseOrigin.enqueue({ site_id: 's1', pay_id: 'QR-RESUME-A', amount: '1.01' }).job.id);
+      assert.equal(awaitingA.status, 'awaiting_qr_image');
+      assert.equal(orderCount, 1);
+      const resumedA = await reuseOrigin.resumeToPhone(awaitingA.id);
+      assert.equal(resumedA.status, 'awaiting_qr_image', 'no renderer configured, so it stays awaiting');
+      assert.equal(orderCount, 1, 'resume must reuse a non-expired order and never create a second origin order');
+    }
+
+    // Case B: expired order, auto screenshot on -> fresh order and phone dispatch.
+    {
+      const mutableSite = { ...site, payment: normalizePaymentConfig({
+        ...site.payment,
+        recharge: { ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '', auto_screenshot: false },
+      }) };
+      const freshPayment = createPaymentService({ stateFile: path.join(tmp, 'resume-b-payment.json'), getSites: () => [mutableSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+      let orderCount = 0;
+      let seq = 0;
+      const freshOrigin = createOriginRechargeService({
+        stateFile: path.join(tmp, 'resume-b-origin.json'),
+        getSites: () => [mutableSite],
+        paymentService: freshPayment,
+        env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+        fetchImpl: async (url) => {
+          if (url.includes('/payment/orders')) {
+            orderCount += 1; seq += 1;
+            return response({ code: 0, data: {
+              order_id: 9700 + seq, out_trade_no: 'QR-RESUME-B-' + seq, pay_amount: 1.01,
+              pay_url: 'https://openapi.alipay.com/gateway.do?mock=B' + seq,
+              expires_at: seq === 1 ? '2020-01-01T00:00:00Z' : '2027-12-01T00:00:00Z',
+            } });
+          }
+          if (url === 'https://render.test/shot') return response({ image: png });
+          return response({ code: 404 }, url, 404);
+        },
+      });
+      const awaitingB = await freshOrigin.process(freshOrigin.enqueue({ site_id: 's1', pay_id: 'QR-RESUME-B', amount: '1.01' }).job.id);
+      assert.equal(awaitingB.status, 'awaiting_qr_image');
+      assert.equal(orderCount, 1);
+      mutableSite.payment.recharge.auto_screenshot = true;
+      mutableSite.payment.recharge.auto_screenshot_url = 'https://render.test/shot';
+      const resumedB = await freshOrigin.resumeToPhone(awaitingB.id);
+      assert.equal(resumedB.status, 'completed', 'expired order should be replaced and dispatched to the phone');
+      assert.ok(resumedB.task_id);
+      assert.equal(orderCount, 2, 'expired order must be recreated once');
+      await assert.rejects(() => freshOrigin.resumeToPhone(resumedB.id), { code: 'ORIGIN_RESUME_NOT_AWAITING' });
+    }
+  }
+
+
   for (const [index, url] of [
     'https://openapi.alipay.com/gateway.do?mock=1',
     'https://excashier.alipay.com/standard/auth.htm?mock=1',

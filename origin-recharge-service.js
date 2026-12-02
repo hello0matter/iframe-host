@@ -985,6 +985,35 @@ function createOriginRechargeService(options = {}) {
     write();
     return clone(job);
   }
+  async function resumeToPhone(jobId) {
+    // Manual escape hatch for a paid job stranded at awaiting_qr_image (for
+    // example because auto-screenshot was off when the order was created).
+    // It re-drives the job through the normal pipeline: an expired/never-used
+    // origin order is replaced with a fresh one, an order that is still
+    // payable and has no phone task is reused. A job that already reached a
+    // phone task is refused so the same origin order is never paid twice.
+    load();
+    const job = findJob(jobId);
+    if (job.status !== 'awaiting_qr_image') throw new OriginRechargeError('ORIGIN_RESUME_NOT_AWAITING', 'Only orders awaiting a QR screenshot can be resumed', 409);
+    if (job.intent_id || job.task_id) throw new OriginRechargeError('ORIGIN_RESUME_TASK_EXISTS', 'This order already has a phone task; retry it instead', 409);
+    const site = siteById(job.site_id);
+    const config = configFor(site);
+    if (!site || !config || !config.enabled) throw new OriginRechargeError('ORIGIN_RECHARGE_DISABLED', 'Original-site recharge is disabled', 409);
+    const expiry = parseTimestamp(job.expires_at);
+    const expired = expiry > 0 && expiry <= now();
+    const terminal = ['EXPIRED', 'CLOSED', 'CANCELLED', 'CANCELED', 'COMPLETED', 'PAID'].includes(String(job.origin_status || '').toUpperCase());
+    if (!String(job.pay_url || '').trim() || expired || terminal) {
+      for (const key of ['origin_order_ref', 'origin_order_id', 'pay_url', 'qr_content', 'qr_image_data', 'qr_image_url', 'xpay_order_id', 'expires_at', 'pay_amount']) delete job[key];
+    }
+    job.status = 'queued';
+    job.error = '';
+    job.error_code = '';
+    job.recovery_status = 'manual';
+    job.next_recovery_at = 0;
+    event(job, 'resume_to_phone_requested');
+    write();
+    return await processJob(job.id);
+  }
   function status(siteId) {
     load();
     const site = siteById(siteId);
@@ -1022,7 +1051,7 @@ function createOriginRechargeService(options = {}) {
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { enqueue, process: processJob, processPending, retry, attachQrImage, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
+  return { enqueue, process: processJob, processPending, retry, attachQrImage, resumeToPhone, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
 }
 
 module.exports = { OriginRechargeError, createOriginRechargeService };
