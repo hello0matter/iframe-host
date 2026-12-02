@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.math.BigDecimal;
+import java.lang.reflect.Method;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -318,11 +319,39 @@ public final class RootHelper {
             return new TapResult("NOT_FOREGROUND", trim(focus.output, 160));
         }
 
+        // A payment-password page is not a dead end. Alipay's cashier shows the
+        // amount and auto-opens a numeric keypad with an in-page "OK"; the
+        // password box itself is a secure control absent from the UI tree. When
+        // the site configured a password and the keypad/OK marker is present,
+        // enter the password. Biometric / SMS / risk pages stay manual.
+        Screen payScreen = screen;
+        if (isPasswordPage(screen) && !AgentState.payPassword.isEmpty()) {
+            AgentLog.add("检测到支付密码页，尝试自动输入密码");
+            String pwResult = handlePasswordPage(payScreen);
+            if ("DONE".equals(pwResult)) {
+                return new TapResult("CLICKED", "auto paid with password");
+            }
+            if ("PASSWORD_REQUIRED".equals(pwResult)) {
+                return new TapResult("AUTH_REQUIRED", "password page needs manual entry");
+            }
+            return new TapResult("AUTH_REQUIRED", pwResult);
+        }
         String auth = findAuth(screen.nodes, screen.text);
         if (auth != null) {
+            boolean passwordOnly = isPasswordOnlyAuth(screen.nodes, screen.text);
+            if (passwordOnly && !AgentState.payPassword.isEmpty()) {
+                AgentLog.add("检测到支付密码页，尝试自动输入密码");
+                String pwResult = handlePasswordPage(payScreen);
+                if ("DONE".equals(pwResult)) {
+                    return new TapResult("CLICKED", "auto paid with password");
+                }
+                if ("PASSWORD_REQUIRED".equals(pwResult)) {
+                    return new TapResult("AUTH_REQUIRED", "password page needs manual entry");
+                }
+                return new TapResult("AUTH_REQUIRED", pwResult);
+            }
             return new TapResult("AUTH_REQUIRED", auth);
         }
-
         boolean typed = false;
         // A visible amount plus a tappable button is enough: Alipay shows the
         // amount in a sheet while an unrelated (hidden) input sits behind it.
@@ -363,6 +392,226 @@ public final class RootHelper {
             return new TapResult("ERROR", "input tap failed: " + trim(click.output, 100));
         }
         return new TapResult("CLICKED", "clicked " + textOf(target) + " at " + center[0] + "," + center[1], center[0], center[1]);
+    }
+
+    /** Biometric / SMS / risk keywords that must stay manual, never automated. */
+    private static final String[] BIO_KEYWORDS = {
+            "指纹", "面容", "人脸", "刷脸", "生物识别",
+            "fingerprint", "face id", "face recognition", "biometric",
+            "风控", "风险提示", "短信验证", "验证码", "数字证书"
+    };
+
+    private static final String[] PASSWORD_KEYWORDS = {
+            "支付密码", "请输入密码", "输入密码", "银行卡密码", "payment password", "password", "passcode"
+    };
+
+    private static boolean hasPasswordField(List<Node> nodes) {
+        for (Node node : nodes) {
+            if (visible(node) && node.password) return true;
+        }
+        return false;
+    }
+
+    private static Node firstPasswordField(List<Node> nodes) {
+        for (Node node : nodes) {
+            if (visible(node) && node.password) return node;
+        }
+        return null;
+    }
+
+    private static boolean containsPasswordWord(String pageText) {
+        String t = norm(pageText);
+        for (String keyword : PASSWORD_KEYWORDS) {
+            if (t.contains(norm(keyword))) return true;
+        }
+        return false;
+    }
+
+    /** True when the page is a plain payment-password entry, not biometric / SMS / risk. */
+    private static boolean isPasswordOnlyAuth(List<Node> nodes, String pageText) {
+        String t = norm(pageText);
+        for (String keyword : BIO_KEYWORDS) {
+            if (t.contains(norm(keyword))) return false;
+        }
+        return hasPasswordField(nodes) || containsPasswordWord(pageText);
+    }
+
+    /**
+     * Detect Alipay's native payment-password page. The password input is a
+     * secure custom control that never appears as password=true, so we key off
+     * the keypad resource ids (verifyidentity/*) plus an on-screen OK button.
+     */
+    private static boolean isPasswordPage(Screen screen) {
+        if (screen == null) return false;
+        String text = norm(screen.text);
+        for (String keyword : BIO_KEYWORDS) {
+            if (text.contains(norm(keyword))) return false;
+        }
+        for (Node node : screen.nodes) {
+            String id = node.resId == null ? "" : node.resId;
+            if (id.contains("verifyidentity") || id.contains("ll_key_area") || id.contains("key_enter")) {
+                return true;
+            }
+        }
+        return hasPasswordField(screen.nodes) || containsPasswordWord(screen.text);
+    }
+
+    private static boolean stillOnPasswordPage(Screen screen) {
+        return screen != null && (hasPasswordField(screen.nodes) || containsPasswordWord(screen.text));
+    }
+
+    /**
+     * Drive Alipay's native payment-password sheet: focus the box (by configured
+     * coordinates, since the secure input is not in the accessibility tree),
+     * type the password, tap OK, then confirm the sheet closed.
+     *
+     * @return "DONE" on success, "PASSWORD_REQUIRED" on failure that needs a
+     *         human, or another error string.
+     */
+    private static String handlePasswordPage(Screen screen) {
+        if (AgentState.payPassword == null || AgentState.payPassword.isEmpty()) {
+            return "PASSWORD_REQUIRED";
+        }
+        int[] dims = screenSize();
+
+        // Tap the password box (rectangle centre) to guarantee the secure field
+        // has focus before typing. Fall back to a detected password field, and
+        // if neither exists the on-screen keypad is already receiving input.
+        int[] tap = boxCenter(dims, AgentState.payBoxX1, AgentState.payBoxY1, AgentState.payBoxX2, AgentState.payBoxY2);
+        if (tap == null) {
+            Node pw = firstPasswordField(screen.nodes);
+            tap = center(pw);
+        }
+        if (tap != null) {
+            sh("input tap " + tap[0] + " " + tap[1], 10);
+            sleep(650);
+        }
+
+        String typed = typeSecret(AgentState.payPassword);
+        if (!"OK".equals(typed)) return typed;
+
+        int[] ok = fractionPoint(dims, AgentState.payOkX, AgentState.payOkY);
+        if (ok != null) {
+            sh("input tap " + ok[0] + " " + ok[1], 10);
+        } else {
+            Node okNode = findText(AgentState.payOkText);
+            int[] okc = center(okNode);
+            if (okc == null) return "PASSWORD_REQUIRED";
+            sh("input tap " + okc[0] + " " + okc[1], 10);
+        }
+
+        for (int attempt = 0; attempt < 8; attempt++) {
+            sleep(900);
+            Screen after = readScreen();
+            if (after == null) continue;
+            if (!stillOnPasswordPage(after)) {
+                AgentLog.add("支付密码已提交，页面已离开密码框");
+                return "DONE";
+            }
+            // Fallbacks: the on-screen OK may be disabled until all digits are
+            // in, so also try the IME enter key and the keypad's OK key.
+            if (attempt == 2) {
+                sh("input keyevent 66", 5);
+            } else if (attempt == 4 && dims != null) {
+                sh("input tap " + Math.round(0.873 * dims[0]) + " " + Math.round(0.970 * dims[1]), 10);
+            }
+        }
+        return "PASSWORD_REQUIRED";
+    }
+
+    private static String typeSecret(String secret) {
+        String value = secret == null ? "" : secret;
+        if (value.isEmpty()) return "PASSWORD_REQUIRED";
+        for (int i = 0; i < 24; i++) {
+            if (!sh("input keyevent 67", 5).ok()) break;
+        }
+        // Plain printable-ASCII passwords type reliably via input text.
+        if (!value.contains(" ") && value.matches("^[\\x20-\\x7E]+$")) {
+            ShellResult result = sh("input text " + quote(value), 8);
+            sleep(400);
+            if (result.ok()) return "OK";
+        }
+        if (commitText(value)) {
+            sleep(400);
+            return "OK";
+        }
+        return "PASSWORD_TYPE_FAILED";
+    }
+
+    /** Commit text through the active IME input connection (handles spaces/symbols). */
+    private static boolean commitText(String text) {
+        try {
+            Class<?> activityThread = Class.forName("android.app.ActivityThread");
+            Method current = activityThread.getMethod("currentApplication");
+            Object app = current.invoke(null);
+            if (!(app instanceof Context)) return false;
+            Context context = (Context) app;
+            Object imm = context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return false;
+            Method commit = imm.getClass().getMethod("commitText", CharSequence.class, int.class);
+            commit.invoke(imm, text, 1);
+            return true;
+        } catch (Exception error) {
+            AgentLog.add("commitText 失败: " + error.getMessage());
+            return false;
+        }
+    }
+
+    private static Node findText(String wanted) {
+        String target = norm(wanted);
+        if (target.isEmpty()) return null;
+        List<Node> nodes = new ArrayList<>();
+        String xml = dumpUi();
+        if (xml == null) return null;
+        try {
+            Node root = parse(xml);
+            flatten(root, nodes, 0);
+        } catch (Exception error) {
+            return null;
+        }
+        for (Node node : nodes) {
+            if (!visible(node)) continue;
+            if (norm(textOf(node)).equals(target)) return node;
+        }
+        return null;
+    }
+
+    private static double parseFraction(String value) {
+        try {
+            double n = Double.parseDouble(value == null ? "" : value.trim());
+            if (n <= 0 || n >= 1) return -1;
+            return n;
+        } catch (Exception error) {
+            return -1;
+        }
+    }
+
+    private static int[] fractionPoint(int[] dims, String fx, String fy) {
+        double x = parseFraction(fx);
+        double y = parseFraction(fy);
+        if (x < 0 || y < 0 || dims == null || dims.length < 2) return null;
+        return new int[]{(int) Math.round(x * dims[0]), (int) Math.round(y * dims[1])};
+    }
+
+    /** Centre of a rectangle given by its top-left and bottom-right fractions. */
+    private static int[] boxCenter(int[] dims, String x1s, String y1s, String x2s, String y2s) {
+        double x1 = parseFraction(x1s), y1 = parseFraction(y1s), x2 = parseFraction(x2s), y2 = parseFraction(y2s);
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 || dims == null || dims.length < 2) return null;
+        double cx = (x1 + x2) / 2.0;
+        double cy = (y1 + y2) / 2.0;
+        return new int[]{(int) Math.round(cx * dims[0]), (int) Math.round(cy * dims[1])};
+    }
+
+    private static int[] screenSize() {
+        ShellResult result = sh("wm size", 6);
+        java.util.regex.Matcher matcher = Pattern.compile("(\\d+)x(\\d+)").matcher(result.output);
+        int w = 0, h = 0;
+        while (matcher.find()) {
+            w = Integer.parseInt(matcher.group(1));
+            h = Integer.parseInt(matcher.group(2));
+        }
+        if (w <= 0 || h <= 0) return new int[]{1080, 2640};
+        return new int[]{w, h};
     }
 
     private static Screen readScreen() {

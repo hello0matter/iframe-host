@@ -1050,7 +1050,18 @@ function loadAndMigrateConfig() {
   return loadConfig();
 }
 
-function toPublicSite(site) { return serializeSite(site); }
+function toPublicSite(site) {
+  // Deep clone first: serializeSite returns some nested objects by reference
+  // (e.g. payment), so redacting in place would wipe the live config.
+  const out = JSON.parse(JSON.stringify(serializeSite(site)));
+  // Never echo the payment password back to the browser. The admin form shows a
+  // "leave blank to keep" placeholder; the real value stays in config on disk
+  // and (preferably) in an environment variable resolved at dispatch time.
+  if (out && out.payment && out.payment.recharge) {
+    out.payment.recharge.auto_pay_password = '';
+  }
+  return out;
+}
 function toPublicConfig(c) {
   return {
     version: c.version, admin_path: c.adminPath, admin_username: c.adminUsername,
@@ -1114,7 +1125,18 @@ function buildConfigWithSite(config, siteId, source) {
   const raw = serializeConfig(config);
   const index = raw.sites.findIndex(site => site.id === siteId);
   if (index < 0) throw new Error("site not found");
-  raw.sites[index] = { ...raw.sites[index], ...source, id: siteId };
+  const previous = raw.sites[index];
+  raw.sites[index] = { ...previous, ...source, id: siteId };
+  // The payment password is never echoed back to the browser, so a blank field
+  // means "keep the saved value" instead of "clear it". A non-blank value
+  // replaces it. Env-var resolution still wins at dispatch time.
+  const nextRecharge = raw.sites[index].payment && raw.sites[index].payment.recharge;
+  const prevRecharge = previous && previous.payment && previous.payment.recharge;
+  if (nextRecharge && prevRecharge) {
+    if (nextRecharge.auto_pay_password === undefined || String(nextRecharge.auto_pay_password).trim() === "") {
+      nextRecharge.auto_pay_password = prevRecharge.auto_pay_password || "";
+    }
+  }
   return normalizeConfig(raw);
 }
 

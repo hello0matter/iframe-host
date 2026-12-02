@@ -20,6 +20,17 @@ public final class AgentConfig {
     public String adbSerial = "";
     public boolean autoConfirm = false;
     public boolean rootMode = false;
+    // Optional local fallback for the payment password. Normally the server
+    // sends auto_pay in each task payload; these are used only when the server
+    // omits it, so the agent can still work when configured on the phone.
+    public String payPassword = "";
+    public String payBoxX1 = "";
+    public String payBoxY1 = "";
+    public String payBoxX2 = "";
+    public String payBoxY2 = "";
+    public String payOkX = "";
+    public String payOkY = "";
+    public String payOkText = "OK";
 
     public static AgentConfig load(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -37,6 +48,14 @@ public final class AgentConfig {
         }
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
         config.rootMode = prefs.getBoolean("root_mode", false);
+        config.payPassword = prefs.getString("pay_password", "");
+        config.payBoxX1 = prefs.getString("pay_box_x1", "");
+        config.payBoxY1 = prefs.getString("pay_box_y1", "");
+        config.payBoxX2 = prefs.getString("pay_box_x2", "");
+        config.payBoxY2 = prefs.getString("pay_box_y2", "");
+        config.payOkX = prefs.getString("pay_ok_x", "");
+        config.payOkY = prefs.getString("pay_ok_y", "");
+        config.payOkText = prefs.getString("pay_ok_text", "OK");
         return config;
     }
 
@@ -50,6 +69,14 @@ public final class AgentConfig {
                 .remove("renderer_url")
                 .putBoolean("auto_confirm", autoConfirm)
                 .putBoolean("root_mode", rootMode)
+                .putString("pay_password", payPassword)
+                .putString("pay_box_x1", payBoxX1)
+                .putString("pay_box_y1", payBoxY1)
+                .putString("pay_box_x2", payBoxX2)
+                .putString("pay_box_y2", payBoxY2)
+                .putString("pay_ok_x", payOkX)
+                .putString("pay_ok_y", payOkY)
+                .putString("pay_ok_text", payOkText)
                 .apply();
     }
 

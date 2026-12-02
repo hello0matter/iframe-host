@@ -152,6 +152,20 @@ function normalizeOriginRecharge(raw) {
     auto_screenshot_selector: typeof source.auto_screenshot_selector === 'string' ? source.auto_screenshot_selector.trim().slice(0, 200) : '',
     auto_screenshot_tap_x: clampFraction(source.auto_screenshot_tap_x),
     auto_screenshot_tap_y: clampFraction(source.auto_screenshot_tap_y),
+    // Auto password entry for Android pay pages that require a payment
+    // password (business/enterprise Alipay accounts cannot use password-free
+    // quick pay). The password is entered on the phone by the device agent;
+    // coordinates are fractions of the screen so they adapt to any phone.
+    auto_pay_password: typeof source.auto_pay_password === 'string' ? source.auto_pay_password.trim().slice(0, 200) : '',
+    auto_pay_password_env: /^[A-Z][A-Z0-9_]{0,79}$/.test(String(source.auto_pay_password_env || '')) ? String(source.auto_pay_password_env) : 'IH_PAY_PASSWORD',
+    // Password box rectangle (top-left and bottom-right corners as fractions)
+    auto_pay_box_x1: clampFraction(source.auto_pay_box_x1),
+    auto_pay_box_y1: clampFraction(source.auto_pay_box_y1),
+    auto_pay_box_x2: clampFraction(source.auto_pay_box_x2),
+    auto_pay_box_y2: clampFraction(source.auto_pay_box_y2),
+    auto_pay_ok_x: clampFraction(source.auto_pay_ok_x),
+    auto_pay_ok_y: clampFraction(source.auto_pay_ok_y),
+    auto_pay_ok_text: typeof source.auto_pay_ok_text === 'string' && source.auto_pay_ok_text.trim() ? source.auto_pay_ok_text.trim().slice(0, 40) : 'OK',
   };
 }
 
@@ -207,6 +221,39 @@ function clampFraction(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0 || n >= 1) return '';
   return Math.round(n * 10000) / 10000;
+}
+
+// Build the auto-pay password descriptor dispatched to the phone. Returns null
+// unless a password and both tap coordinates (password field and OK button) are
+// configured, so an incomplete configuration simply disables the feature.
+function buildAutoPay(recharge) {
+  if (!recharge || typeof recharge !== 'object') return null;
+  let password = typeof recharge.auto_pay_password === 'string' ? recharge.auto_pay_password : '';
+  if (!password && recharge.auto_pay_password_env) {
+    const fromEnv = process.env[recharge.auto_pay_password_env];
+    if (typeof fromEnv === 'string') password = fromEnv.trim();
+  }
+  password = String(password || '').trim();
+  if (!password) return null;
+  // The password box is located by its rectangle (top-left corner x1,y1 and
+  // bottom-right corner x2,y2); the agent taps the rectangle centre. The OK
+  // button is a single point; when its coordinates are blank the agent looks
+  // for a button by text instead.
+  const x1 = clampFraction(recharge.auto_pay_box_x1);
+  const y1 = clampFraction(recharge.auto_pay_box_y1);
+  const x2 = clampFraction(recharge.auto_pay_box_x2);
+  const y2 = clampFraction(recharge.auto_pay_box_y2);
+  if (x1 === '' || y1 === '' || x2 === '' || y2 === '') return null;
+  return {
+    password,
+    box_x1: x1,
+    box_y1: y1,
+    box_x2: x2,
+    box_y2: y2,
+    ok_x: clampFraction(recharge.auto_pay_ok_x),
+    ok_y: clampFraction(recharge.auto_pay_ok_y),
+    ok_text: (recharge.auto_pay_ok_text || 'OK').slice(0, 40),
+  };
 }
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -302,6 +349,9 @@ function createPaymentService(options = {}) {
         expires_at: intent.expires_at,
         execution,
         site_name: site.name,
+        // Resolved by the caller (dispatchIntent) so the phone can auto-enter a
+        // payment password when the pay page needs one. Empty means disabled.
+        auto_pay: {},
       },
     };
     state.tasks.unshift(task);
@@ -319,6 +369,8 @@ function createPaymentService(options = {}) {
       const deviceId = String(options.device_id || config.device_id || '').trim();
       if (deviceId && !DEVICE_ID.test(deviceId)) throw new PaymentError('PAYMENT_DEVICE_INVALID');
       const task = makeTask(intent, site, execution, deviceId);
+      const autoPay = buildAutoPay(config.recharge);
+      if (autoPay && task.payload) task.payload.auto_pay = autoPay;
       intent.task_id = task.id;
       intent.status = 'dispatched';
       event(intent, 'dispatched', { execution, task_id: task.id, device_id: deviceId });

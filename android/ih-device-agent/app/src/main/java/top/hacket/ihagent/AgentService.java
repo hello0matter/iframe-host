@@ -163,6 +163,40 @@ public class AgentService extends Service {
         }
     }
 
+    private void applyAutoPay(JSONObject autoPay) {
+        // Server-provided password descriptor wins; otherwise fall back to the
+        // values stored locally in this app so a phone can run standalone.
+        String password = autoPay == null ? "" : autoPay.optString("password", "");
+        String x1 = autoPay == null ? "" : autoPay.optString("box_x1", "");
+        String y1 = autoPay == null ? "" : autoPay.optString("box_y1", "");
+        String x2 = autoPay == null ? "" : autoPay.optString("box_x2", "");
+        String y2 = autoPay == null ? "" : autoPay.optString("box_y2", "");
+        String okX = autoPay == null ? "" : autoPay.optString("ok_x", "");
+        String okY = autoPay == null ? "" : autoPay.optString("ok_y", "");
+        String okText = autoPay == null ? "" : autoPay.optString("ok_text", "");
+        if (password.isEmpty() && config != null) {
+            password = config.payPassword == null ? "" : config.payPassword;
+            if (x1.isEmpty()) x1 = config.payBoxX1 == null ? "" : config.payBoxX1;
+            if (y1.isEmpty()) y1 = config.payBoxY1 == null ? "" : config.payBoxY1;
+            if (x2.isEmpty()) x2 = config.payBoxX2 == null ? "" : config.payBoxX2;
+            if (y2.isEmpty()) y2 = config.payBoxY2 == null ? "" : config.payBoxY2;
+            if (okX.isEmpty()) okX = config.payOkX == null ? "" : config.payOkX;
+            if (okY.isEmpty()) okY = config.payOkY == null ? "" : config.payOkY;
+            if (okText.isEmpty()) okText = config.payOkText == null ? "" : config.payOkText;
+        }
+        AgentState.payPassword = password.trim();
+        AgentState.payBoxX1 = x1.trim();
+        AgentState.payBoxY1 = y1.trim();
+        AgentState.payBoxX2 = x2.trim();
+        AgentState.payBoxY2 = y2.trim();
+        AgentState.payOkX = okX.trim();
+        AgentState.payOkY = okY.trim();
+        AgentState.payOkText = okText.trim().isEmpty() ? "OK" : okText.trim();
+        if (!AgentState.payPassword.isEmpty()) {
+            AgentLog.add("已加载支付密码配置（自动输入，密码框 " + AgentState.payBoxX1 + "," + AgentState.payBoxY1 + " ~ " + AgentState.payBoxX2 + "," + AgentState.payBoxY2 + "，OK " + AgentState.payOkX + "," + AgentState.payOkY + "）");
+        }
+    }
+
     private void handleTask(JSONObject task) {
         String taskId = task.optString("task_id", task.optString("id", ""));
         String intentId = task.optString("intent_id", "");
@@ -189,6 +223,7 @@ public class AgentService extends Service {
         AgentState.confirmUntil = System.currentTimeMillis() + 120000L;
         AgentState.confirmClicked = false;
         AgentState.currentAmount = amount.trim();
+        applyAutoPay(payload.optJSONObject("auto_pay"));
 
         try {
             AlipayHelper.launch(this, uri);

@@ -205,6 +205,18 @@
 <label class="field">Screenshot selector<input id="sitePaymentRechargeAutoScreenshotSelector" placeholder=".qrcode img"><span class="hint">Optional CSS selector for the QR element. Leave blank to let the renderer capture the payment area.</span></label><label class="field">Follow-up tap X (0-1)<input id="sitePaymentRechargeAutoTapX" type="number" step="0.001" min="0" max="1" placeholder="0.09"><span class="hint">Optional. Tap at this fraction of screen width before the screenshot; the Alipay cashier opens a login form, tap the scan tab (~0.09) to reveal the QR.</span></label><label class="field">Follow-up tap Y (0-1)<input id="sitePaymentRechargeAutoTapY" type="number" step="0.001" min="0" max="1" placeholder="0.26"><span class="hint">Optional. Tap at this fraction of screen width before the screenshot; the Alipay cashier opens a login form, tap the scan tab (~0.09) to reveal the QR.</span></label>
 </div>
 <div class="row">
+<label class="field">Payment password (auto-enter)<input id="sitePaymentRechargeAutoPayPassword" type="password" autocomplete="off" placeholder="Leave blank to keep current"><span class="hint">Only for Android pay pages that require a password (business Alipay cannot use password-free quick pay). Leave blank to keep the saved value; type a new value to replace it. Prefer the env-var option below in production.</span></label>
+<label class="field">Password env variable<input id="sitePaymentRechargeAutoPayPasswordEnv" value="IH_PAY_PASSWORD"><span class="hint">Variable name only. Used when the field above is blank. Put the real password in the server environment file, never in the page.</span></label>
+</div>
+<div class="row">
+<label class="field">Password box top-left X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX1" type="number" step="0.001" min="0" max="1" placeholder="0.05" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY1" type="number" step="0.001" min="0" max="1" placeholder="0.66" style="max-width:80px;display:inline-block"><span class="hint">Top-left corner of the password input box, as a fraction of screen width/height. The phone taps the box centre.</span></label>
+<label class="field">Password box bottom-right X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX2" type="number" step="0.001" min="0" max="1" placeholder="0.65" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY2" type="number" step="0.001" min="0" max="1" placeholder="0.74" style="max-width:80px;display:inline-block"><span class="hint">Bottom-right corner of the password input box. All four corners are required to enable auto password entry.</span></label>
+</div>
+<div class="row">
+<label class="field">OK button tap X / Y (0-1)<input id="sitePaymentRechargeAutoPayOkX" type="number" step="0.001" min="0" max="1" placeholder="0.78" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayOkY" type="number" step="0.001" min="0" max="1" placeholder="0.70" style="max-width:80px;display:inline-block"><span class="hint">Where to tap the confirm/OK button. Different account types (business vs personal) use different layouts, so each site keeps its own coordinates. Leave blank to find the button by the text below.</span></label>
+<label class="field">OK button text<input id="sitePaymentRechargeAutoPayOkText" value="OK"><span class="hint">Fallback when OK coordinates are blank: the phone finds a button with this text.</span></label>
+</div>
+<div class="row">
 <label class="field">Test amount<input id="sitePaymentRechargeTestAmount" value="1.00"><span class="hint">Creates a real unpaid order at the original site; it does not move money.</span></label>
 <label class="field">Test original-site recharge<button type="button" class="secondary" id="sitePaymentRechargeTest">Test original-site recharge</button><span id="sitePaymentRechargeStatus" class="status"></span></label>
 <label class="field">Recent original-site recharge jobs<button type="button" class="secondary" id="sitePaymentRechargeRefresh">Load recent recharge jobs</button><button type="button" class="secondary" id="sitePaymentRechargeRecoverNow">Check recovery now</button><span class="hint">Runs one recovery check for this site immediately. It still respects the switch, attempt limit, time window and phone-online rule.</span></label>
@@ -1167,6 +1179,16 @@ function loadPaymentForm(config = {}) {
   $('sitePaymentRechargeAutoScreenshotSelector').value = recharge.auto_screenshot_selector || '';
   $('sitePaymentRechargeAutoTapX').value = recharge.auto_screenshot_tap_x === '' || recharge.auto_screenshot_tap_x == null ? '' : recharge.auto_screenshot_tap_x;
   $('sitePaymentRechargeAutoTapY').value = recharge.auto_screenshot_tap_y === '' || recharge.auto_screenshot_tap_y == null ? '' : recharge.auto_screenshot_tap_y;
+  $('sitePaymentRechargeAutoPayPassword').value = '';
+  $('sitePaymentRechargeAutoPayPassword').placeholder = recharge.auto_pay_password ? '已设置（留空保持不变）' : '留空则不启用';
+  $('sitePaymentRechargeAutoPayPasswordEnv').value = recharge.auto_pay_password_env || 'IH_PAY_PASSWORD';
+  $('sitePaymentRechargeAutoPayBoxX1').value = recharge.auto_pay_box_x1 === '' || recharge.auto_pay_box_x1 == null ? '' : recharge.auto_pay_box_x1;
+  $('sitePaymentRechargeAutoPayBoxY1').value = recharge.auto_pay_box_y1 === '' || recharge.auto_pay_box_y1 == null ? '' : recharge.auto_pay_box_y1;
+  $('sitePaymentRechargeAutoPayBoxX2').value = recharge.auto_pay_box_x2 === '' || recharge.auto_pay_box_x2 == null ? '' : recharge.auto_pay_box_x2;
+  $('sitePaymentRechargeAutoPayBoxY2').value = recharge.auto_pay_box_y2 === '' || recharge.auto_pay_box_y2 == null ? '' : recharge.auto_pay_box_y2;
+  $('sitePaymentRechargeAutoPayOkX').value = recharge.auto_pay_ok_x === '' || recharge.auto_pay_ok_x == null ? '' : recharge.auto_pay_ok_x;
+  $('sitePaymentRechargeAutoPayOkY').value = recharge.auto_pay_ok_y === '' || recharge.auto_pay_ok_y == null ? '' : recharge.auto_pay_ok_y;
+  $('sitePaymentRechargeAutoPayOkText').value = recharge.auto_pay_ok_text || 'OK';
   status('sitePaymentRechargeStatus', '');
   const rechargeBox = $('sitePaymentRechargeLast');
   rechargeBox.textContent = '';
@@ -1310,7 +1332,16 @@ function collectPaymentForm() {
       auto_screenshot_token_env: $('sitePaymentRechargeAutoScreenshotTokenEnv').value.trim() || 'IH_AUTO_SCREENSHOT_TOKEN',
       auto_screenshot_selector: $('sitePaymentRechargeAutoScreenshotSelector').value.trim(),
       auto_screenshot_tap_x: $('sitePaymentRechargeAutoTapX').value.trim(),
-      auto_screenshot_tap_y: $('sitePaymentRechargeAutoTapY').value.trim()
+      auto_screenshot_tap_y: $('sitePaymentRechargeAutoTapY').value.trim(),
+      auto_pay_password: $('sitePaymentRechargeAutoPayPassword').value,
+      auto_pay_password_env: $('sitePaymentRechargeAutoPayPasswordEnv').value.trim() || 'IH_PAY_PASSWORD',
+      auto_pay_box_x1: $('sitePaymentRechargeAutoPayBoxX1').value.trim(),
+      auto_pay_box_y1: $('sitePaymentRechargeAutoPayBoxY1').value.trim(),
+      auto_pay_box_x2: $('sitePaymentRechargeAutoPayBoxX2').value.trim(),
+      auto_pay_box_y2: $('sitePaymentRechargeAutoPayBoxY2').value.trim(),
+      auto_pay_ok_x: $('sitePaymentRechargeAutoPayOkX').value.trim(),
+      auto_pay_ok_y: $('sitePaymentRechargeAutoPayOkY').value.trim(),
+      auto_pay_ok_text: $('sitePaymentRechargeAutoPayOkText').value.trim() || 'OK'
     }
   };
 }
