@@ -1,0 +1,20 @@
+[Unit]
+Description=iframe-host adb screenshot renderer (drives the phone via adb)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/node /opt/iframe-host/ops/adb-renderer/adb-renderer.js
+Environment=ADB_RENDERER_HOST=127.0.0.1
+Environment=ADB_RENDERER_PORT=18090
+Environment=ADB_SERIAL=39.108.179.250:6005
+Environment=ADB_WAIT_MS=6000
+EnvironmentFile=-/etc/iframe-host/secrets/adb-renderer.env
+Restart=always
+RestartSec=3
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target
