@@ -22,7 +22,9 @@
       },
       "api_proxy": {
         "enabled": false,
-        "path_prefixes": ["/v1"],
+        "path_prefixes": [
+          "/v1"
+        ],
         "first_byte_timeout_seconds": 120,
         "idle_timeout_seconds": 120,
         "apply_request_rules": false,
@@ -31,7 +33,9 @@
       "value_rules_enabled": true,
       "target_url": "https://docs.example.com/",
       "proxy_prefix": "/internal-content",
-      "proxy_hosts": ["docs.example.com"],
+      "proxy_hosts": [
+        "docs.example.com"
+      ],
       "replace_rules": [
         {
           "comment": "Example: redirect a download to a controlled file",
@@ -125,12 +129,15 @@
           "expires_at_path": "expires_at",
           "qr_api_url": "https://origin.example.com/api/order/qrcode",
           "qr_api_order_id_regex": "/([^/?#]+)(?:[?#]|$)",
-          "qr_api_body_template": { "order_id": "{{xpay_order_id}}" },
+          "qr_api_body_template": {
+            "order_id": "{{xpay_order_id}}"
+          },
           "qr_api_qrcode_path": "data.qrcode",
           "qr_api_scheme_path": "data.scheme",
           "qr_api_qrcode_data_path": "data.qrcode_data"
         }
       },
+      "inject_js": "",
       "intercept": {
         "enabled": false,
         "url_pattern": "^/api/login",

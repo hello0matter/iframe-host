@@ -153,6 +153,41 @@ nginx -t && systemctl reload nginx
 - 脚本需同步执行，返回字符串，或 `{ status, headers, body, content_type }`；默认超时 1000ms，可配置 50–5000ms。
 - 拦截脚本属于管理员可信代码，仅在明确需要替换上游响应时开启；关闭开关后立即恢复为正常代理。
 
+## 站点前端注入 JS（全局开关）
+
+在「编辑站点 → 前端注入 JS」里可以填一段 JavaScript，作为本站的**全局开关**。填了并保存后，这段脚本会在本站每个被代理的 HTML 页面里执行（在验证码、支付辅助脚本注入之后，插到 `</body>` 前）。留空即关闭。
+
+- 用途：隐藏或调整原站界面。例如原站支付页有多个支付方式，用脚本把「支付宝（简付）」「微信支付」这类卡片去掉，只保留主支付宝入口。
+- 运行位置：用户浏览器里（和站点页面同源），可以读写 DOM、`window`、`document`、Cookie 等页面可见信息；它**不能**在服务器上发请求，也拿不到服务器环境变量。
+- 安全：脚本里的 `</script` 会被自动转义，不会破坏页面。只对本站点生效，不影响其他站点。
+- 与「响应键值脚本」区别：键值脚本改的是**请求/响应数据**（JSON、头、表单）；前端注入 JS 改的是**页面渲染后的界面**。两者可以配合：后端删数据、前端兜底隐藏残留控件。
+
+示例（去掉简付 / 微信支付卡片）：
+
+```js
+(function () {
+  if (!/^\/purchase/.test(location.pathname)) return;
+  function hide() {
+    document.querySelectorAll('body *').forEach(function (el) {
+      if (el.children.length > 3) return;
+      var text = (el.textContent || '').trim();
+      if (!text || text.length > 40) return;
+      if (!/简付|微信支付/.test(text)) return;
+      var card = el;
+      for (var i = 0; i < 5 && card && card !== document.body; i++) {
+        if (card.tagName === 'BUTTON' || card.getAttribute('role') === 'radio' || /payment|method|option|card/i.test(card.className || '')) break;
+        card = card.parentElement;
+      }
+      if (card && card !== document.body) card.style.display = 'none';
+    });
+  }
+  new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
+  hide();
+})();
+```
+
+- 配置字段名：`inject_js`（字符串，最长 32 KiB，空字符串=关闭）。通过后台保存即可，不用手改配置文件。
+
 ## 外部回调模板
 
 2026-11-29 移除“用户页面刷新”步骤和站点页面通知开关。回调模板只保留后端 JS 与可选的管理员浏览器计算，不再注入顾客浏览器、不建立页面长轮询，也不会因为某个用户页面关闭而阻塞回调。旧模板里的刷新步骤会迁移为关闭步骤；旧等待页面任务转为待核对。

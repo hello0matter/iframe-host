@@ -206,6 +206,49 @@ VMQ 收银台
 3. 用 VMQ 收银台付款后，确认 `/etc/iframe-host/callback-state.json` 里出现 `source: "signed_vmq"` 的任务。
 4. 如果回调任务有、支付任务没有，检查 `payment-state.json` 是否可写，以及服务日志是否有 `PAYMENT_*` 错误。
 
+### 5.1 只保留一种支付方式 + 全部走 VMQ 收银台
+
+有些原站支付页同时提供「支付宝」「支付宝（简付）」「微信支付」，其中简付/微信走的是另一套坏链接或证书错误的网关。要收敛成**只保留主支付宝、全部弹我们自己的 VMQ 收银台**，分两层做，都在后台配置，不写死：
+
+1. **后端删支付方式（响应键值脚本）**：加一条响应规则，方向选「响应」，位置选「JSON 正文键」，键填 `data.methods`，脚本删掉不需要的支付方式对象：
+
+```js
+if (!value || typeof value !== 'object') return value;
+for (const key of Object.keys(value)) {
+  const name = String((value[key] || {}).display_name || '');
+  if (/^(simplehub_alipay|wechat|wechatpay|weixin|wxpay)$/i.test(key) || /简付|微信/i.test(name)) delete value[key];
+}
+return value;
+```
+
+URL 规则写 `^/api/v1/payment/checkout-info(?:\?.*)?$`。注意必须对 `data.methods` **整个对象**做 `delete`，不能只把某个子键设成 `null`，否则页面可能还渲染空卡片。
+
+2. **下单链接转 VMQ 收银台（响应键值脚本）**：官方支付宝下单返回的 `data.pay_url` 是 `openapi.alipay.com/gateway.do?...&biz_content=<URL 编码的 JSON>`，金额和订单号在 `biz_content` 里面，不在 URL 顶层参数。要解析出 `out_trade_no` 和 `total_amount` 再换成我们的收银台链接：
+
+```js
+const text = typeof value === 'string' ? value : '';
+function pick(name) {
+  const m = text.match(new RegExp('[?&]' + name + '=([^&]+)'));
+  if (!m) return '';
+  try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
+}
+let trade = '', money = '';
+try { const biz = JSON.parse(pick('biz_content')); trade = biz.out_trade_no || ''; money = String(biz.total_amount || ''); } catch (e) {}
+if (!trade) trade = pick('out_trade_no');
+if (!money) money = pick('total_amount') || pick('money');
+if (!trade || !money) return text;
+return 'https://hacket.top/__ih/vmq/checkout/666ok' +
+  '?pay_id=' + encodeURIComponent(trade) +
+  '&price=' + encodeURIComponent(money) +
+  '&type=2';
+```
+
+URL 规则写 `^/api/v1/payment/orders/?(?:\?.*)?$`，位置选「JSON 正文键」，键填 `data.pay_url`。`type=2` 是支付宝，`type=1` 是微信。解析不到金额/订单号时返回原值，避免误伤其他支付流程。
+
+3. **前端兜底隐藏**：若前端把某个支付方式卡片写死在页面里，后端删不掉，就用「前端注入 JS」再兜底隐藏残留的「简付 / 微信支付」卡片。参考 `docs/IFRAME_HOST_OPERATIONS.md` 的「站点前端注入 JS」章节。
+
+这三层都可单独开关：删支付方式的规则、转收银台的规则、前端注入 JS，各自独立控制，互不影响。
+
 ### 6. 状态机
 
 ```text

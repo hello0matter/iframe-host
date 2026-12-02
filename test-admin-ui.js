@@ -16,6 +16,9 @@ assert.ok(html.includes('id="globalLanguage"'));
 assert.ok(html.includes('id="addVmqCheckoutRuleButton"'));
 assert.ok(source.includes('function addVmqCheckoutRule'));
 assert.ok(source.includes('/__ih/vmq/checkout/'));
+assert.ok(html.includes('id="siteInjectJs"'));
+assert.ok(source.includes("$('siteInjectJs').value=site.inject_js||''"));
+assert.ok(source.includes("inject_js:$('siteInjectJs').value"));
 
 const elements = new Map();
 let focused = '';

@@ -511,6 +511,15 @@ function parseAuditProbe(source) {
   return { enabled };
 }
 
+const INJECT_JS_LIMIT = 32 * 1024;
+
+function normalizeInjectJs(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.replace(/^\uFEFF/, '');
+  if (!trimmed.trim()) return '';
+  return trimmed.slice(0, INJECT_JS_LIMIT);
+}
+
 const INTERCEPT_BODY_LIMIT = 256 * 1024;
 
 function parseInterceptConfig(source) {
@@ -891,6 +900,16 @@ function applyResponseBodyRules(text, contentType, rules, site, context) {
   return output;
 }
 
+function injectCustomSiteScript(html, site) {
+  const code = site && typeof site.injectJs === 'string' ? site.injectJs : '';
+  if (!code.trim()) return html;
+  // Escape closing script tags so injected code cannot break out of the
+  // wrapper and corrupt the surrounding document.
+  const safe = code.replace(/<\/script/gi, '<\\/script');
+  const tag = '<script data-ih-site-inject="' + (site.id || '') + '">\n' + safe + '\n</script>';
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, tag + '</body>') : html + tag;
+}
+
 function normalizeSite(raw, index = 0) {
   const source = raw && typeof raw === "object" ? raw : {};
   const tu = parseTargetUrl(source.target_url);
@@ -918,6 +937,7 @@ function normalizeSite(raw, index = 0) {
     externalCallback: normalizeCallback(source.external_callback),
     monitor: normalizeSiteMonitor(source.monitor, tu.toString()),
     payment: normalizePaymentConfig(source.payment),
+    injectJs: normalizeInjectJs(source.inject_js),
   };
 }
 
@@ -993,6 +1013,7 @@ function serializeSite(site) {
     external_callback: site.externalCallback,
     monitor: site.monitor,
     payment: site.payment,
+    inject_js: site.injectJs || "",
   };
 }
 
@@ -1953,7 +1974,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
       const captchaTicket = captchaService.issue(config, req, outHeaders);
-      return bufferAndRewrite(proxyRes, res, outHeaders, text => injectPaymentCapture(injectCaptcha(applyBodyRules(rewriteHtml(text, origin, prefix, rules, adminPath, config.id)), config, captchaTicket), config), (body, representation) => {
+      return bufferAndRewrite(proxyRes, res, outHeaders, text => injectCustomSiteScript(injectPaymentCapture(injectCaptcha(applyBodyRules(rewriteHtml(text, origin, prefix, rules, adminPath, config.id)), config, captchaTicket), config), config), (body, representation) => {
         cacheFallback(body);
         finishAudit(body, representation);
       });
