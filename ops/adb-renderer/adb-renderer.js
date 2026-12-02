@@ -68,6 +68,14 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Quote a value for the on-device shell. `adb shell` runs its argument through
+// the phone's `sh -c`, so an unescaped "&" in a URL is parsed as a command
+// separator and truncates the URL. Single-quote the value and escape embedded
+// single quotes the POSIX way.
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
 let renderChain = Promise.resolve();
 function serialize(task) {
   const run = renderChain.then(task, task);
@@ -84,7 +92,7 @@ async function capture(serial, url) {
   await ensureConnected(serial);
   await adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 10000).catch(() => {});
   await adb(serial, ['shell', 'wm', 'dismiss-keyguard'], 10000).catch(() => {});
-  await adb(serial, ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url], 20000);
+  await adb(serial, ['shell', 'am start -a android.intent.action.VIEW -d ' + shellQuote(url)], 20000);
   await sleep(WAIT_MS);
   await adb(serial, ['shell', 'screencap', '-p', REMOTE_SHOT], 40000);
   const local = path.join(os.tmpdir(), 'ih-render-' + process.pid + '-' + Date.now() + '.png');
