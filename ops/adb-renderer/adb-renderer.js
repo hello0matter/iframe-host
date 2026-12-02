@@ -88,12 +88,33 @@ async function ensureConnected(serial) {
   if (serial && serial.includes(':')) await adbRaw(['connect', serial], 15000).catch(() => {});
 }
 
-async function capture(serial, url) {
+async function screenSize(serial) {
+  try {
+    const out = await adb(serial, ['shell', 'wm size'], 8000);
+    const match = /(\d+)\s*x\s*(\d+)/.exec(out || '');
+    if (match) return { width: Number(match[1]), height: Number(match[2]) };
+  } catch {}
+  return { width: 0, height: 0 };
+}
+
+async function capture(serial, url, tap) {
   await ensureConnected(serial);
   await adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 10000).catch(() => {});
   await adb(serial, ['shell', 'wm', 'dismiss-keyguard'], 10000).catch(() => {});
   await adb(serial, ['shell', 'am start -a android.intent.action.VIEW -d ' + shellQuote(url)], 20000);
   await sleep(WAIT_MS);
+  // Optional follow-up tap (fractions of the screen, 0..1) so a multi-step page
+  // can be driven before the screenshot, e.g. the Alipay cashier's
+  // "扫一扫付款" tab that reveals the scannable QR.
+  if (tap && Number.isFinite(tap.x) && Number.isFinite(tap.y) && tap.x > 0 && tap.x < 1 && tap.y > 0 && tap.y < 1) {
+    const size = await screenSize(serial);
+    if (size.width > 0 && size.height > 0) {
+      const px = Math.round(size.width * tap.x);
+      const py = Math.round(size.height * tap.y);
+      await adb(serial, ['shell', 'input tap ' + px + ' ' + py], 10000).catch(() => {});
+      await sleep(Number.isFinite(tap.wait_ms) ? Math.min(Math.max(tap.wait_ms, 500), 15000) : 3000);
+    }
+  }
   await adb(serial, ['shell', 'screencap', '-p', REMOTE_SHOT], 40000);
   const local = path.join(os.tmpdir(), 'ih-render-' + process.pid + '-' + Date.now() + '.png');
   try {
@@ -162,7 +183,8 @@ const server = http.createServer((req, res) => {
       if (!serial) return send(res, 400, { ok: false, error: 'invalid_serial' });
     }
     if (!serial) return send(res, 400, { ok: false, error: 'serial_required' });
-    serialize(() => capture(serial, url))
+    const tap = input.tap && typeof input.tap === 'object' ? { x: Number(input.tap.x), y: Number(input.tap.y), wait_ms: Number(input.tap.wait_ms) } : null;
+    serialize(() => capture(serial, url, tap))
       .then(bytes => {
         log('shot ok serial=' + serial + ' ' + url.slice(0, 120) + ' (' + bytes.length + ' bytes)');
         send(res, 200, { image: 'data:image/png;base64,' + bytes.toString('base64') });

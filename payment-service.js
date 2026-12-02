@@ -150,6 +150,8 @@ function normalizeOriginRecharge(raw) {
     auto_screenshot_token_env: /^[A-Z][A-Z0-9_]{0,79}$/.test(String(source.auto_screenshot_token_env || '')) ? source.auto_screenshot_token_env : 'IH_AUTO_SCREENSHOT_TOKEN',
     auto_screenshot_token: typeof source.auto_screenshot_token === 'string' ? source.auto_screenshot_token.trim() : '',
     auto_screenshot_selector: typeof source.auto_screenshot_selector === 'string' ? source.auto_screenshot_selector.trim().slice(0, 200) : '',
+    auto_screenshot_tap_x: clampFraction(source.auto_screenshot_tap_x),
+    auto_screenshot_tap_y: clampFraction(source.auto_screenshot_tap_y),
   };
 }
 
@@ -196,6 +198,15 @@ function normalizePaymentConfig(raw) {
     device_token_env: deviceTokenEnv,
     recharge: normalizeOriginRecharge(source.recharge),
   };
+}
+
+// Optional follow-up tap coordinates expressed as fractions of the screen
+// (0..1). Used to drive multi-step pay pages (e.g. Alipay's "扫一扫付款") before
+// the screenshot. Returns '' when unset or out of range.
+function clampFraction(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n >= 1) return '';
+  return Math.round(n * 10000) / 10000;
 }
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }

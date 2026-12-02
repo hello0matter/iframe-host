@@ -251,6 +251,12 @@ function createOriginRechargeService(options = {}) {
       amount: vars.amount || '',
       format: 'png',
     };
+    // Optional follow-up tap (fractions of the screen) for multi-step pay pages.
+    const tapX = Number(config.auto_screenshot_tap_x);
+    const tapY = Number(config.auto_screenshot_tap_y);
+    if (Number.isFinite(tapX) && Number.isFinite(tapY) && tapX > 0 && tapX < 1 && tapY > 0 && tapY < 1) {
+      body.tap = { x: tapX, y: tapY, wait_ms: 3000 };
+    }
     // Only sent to our local adb sidecar. The phone's tunnel endpoint may move
     // whenever its FRP client switches servers, so it is reported by the phone
     // on every registration/heartbeat instead of living in server config.
