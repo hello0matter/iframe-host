@@ -594,6 +594,44 @@ async function main() {
       assert.ok(devCalls.includes('https://device-render.test/shot'));
       assert.ok(!devCalls.some(u => u.includes('render.test/shot') && !u.includes('device-render')));
     }
+
+    // Device-level adb tunnel: the phone reports only ip:port; the server calls
+    // its local adb renderer and forwards the serial in the request body.
+    {
+      const payId = 'QR-AUTO-ADB';
+      const adbSite = { ...site, payment: normalizePaymentConfig({
+        ...site.payment,
+        device_id: 'phone-adb',
+        recharge: {
+          ...site.payment.recharge, qr_api_url: '', pay_page_qr_regex: '',
+          auto_screenshot: true, auto_screenshot_url: '', auto_screenshot_token_env: 'MISSING_TOKEN',
+        },
+      }) };
+      const adbPayment = createPaymentService({ stateFile: path.join(tmp, 'auto-adb-payment.json'), getSites: () => [adbSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+      adbPayment.registerDevice({ device_id: 'phone-adb', name: 'Phone', adb_serial: '39.108.179.250:6005' });
+      const adbCalls = [];
+      const adbOrigin = createOriginRechargeService({
+        stateFile: path.join(tmp, 'auto-adb-origin.json'),
+        getSites: () => [adbSite],
+        paymentService: adbPayment,
+        env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token', IH_ADB_RENDERER_URL: 'http://127.0.0.1:18090/shot' },
+        fetchImpl: async (url, options = {}) => {
+          adbCalls.push({ url, body: options.body ? JSON.parse(options.body) : null });
+          if (url.includes('/payment/orders')) return response({ code: 0, data: {
+            order_id: 9500, out_trade_no: payId, pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?mock=' + payId, expires_at: '2027-12-01T00:00:00Z',
+          } });
+          if (url === 'http://127.0.0.1:18090/shot') return response({ image: png });
+          return response({ code: 404 }, url, 404);
+        },
+      });
+      const adbJob = await adbOrigin.process(adbOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
+      assert.equal(adbJob.status, 'completed');
+      const shotCall = adbCalls.find(call => call.url === 'http://127.0.0.1:18090/shot');
+      assert.ok(shotCall, 'adb renderer should be called');
+      assert.equal(shotCall.body.serial, '39.108.179.250:6005');
+      assert.equal(adbPayment.deviceAdbSerial('phone-adb'), '39.108.179.250:6005');
+    }
   }
 
   console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');

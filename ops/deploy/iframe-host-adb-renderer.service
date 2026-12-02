@@ -9,7 +9,10 @@ User=root
 ExecStart=/usr/bin/node /opt/iframe-host/ops/adb-renderer/adb-renderer.js
 Environment=ADB_RENDERER_HOST=127.0.0.1
 Environment=ADB_RENDERER_PORT=18090
-Environment=ADB_SERIAL=39.108.179.250:6005
+# The phone reports its tunnel endpoint (adb_serial) on every registration, so
+# the sidecar normally gets it per request. Leave the default empty to avoid a
+# stale hard-coded FRP endpoint; override in adb-renderer.env only if needed.
+Environment=ADB_SERIAL=
 Environment=ADB_WAIT_MS=6000
 EnvironmentFile=-/etc/iframe-host/secrets/adb-renderer.env
 Restart=always

@@ -5,7 +5,18 @@ const { normalizePaymentIntent } = require('./payment-adapters');
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,79}$/;
 const DEVICE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+// ADB endpoint advertised by a phone: host:port (IPv4/hostname, or [IPv6]:port).
+const ADB_SERIAL = /^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\]):(\d{1,5})$/;
 const EXECUTIONS = new Set(['qr_display', 'qr_open_device', 'browser_assist', 'api_call', 'notification_settle']);
+
+function normalizedAdbSerial(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > 255) return '';
+  const match = ADB_SERIAL.exec(text);
+  if (!match) return '';
+  const port = Number(match[1]);
+  return port >= 1 && port <= 65535 ? text : '';
+}
 
 class PaymentError extends Error {
   constructor(code, status = 400) {
@@ -438,6 +449,13 @@ function createPaymentService(options = {}) {
       // registration.
       device.renderer_url = rendererUrl && rendererUrl.length <= 500 && /^https?:\/\//i.test(rendererUrl) ? rendererUrl : '';
     }
+    if (Object.prototype.hasOwnProperty.call(input, 'adb_serial')) {
+      // The phone only reports the public ip:port of its adb tunnel (for
+      // example an FRP TCP forward to local adbd 5555). The server connects,
+      // screenshots and pulls the image itself; no HTTP service runs on the
+      // phone and no adb forward is required. An invalid value clears it.
+      device.adb_serial = normalizedAdbSerial(input.adb_serial);
+    }
     device.last_seen_at = nowIso(now);
     prune();
     write();
@@ -457,6 +475,21 @@ function createPaymentService(options = {}) {
       .filter(row => row.renderer_url)
       .sort((a, b) => String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')));
     return withUrl.length ? withUrl[0].renderer_url : '';
+  }
+  // adb tunnel endpoint advertised by a device. Same fallback rule as the
+  // legacy renderer URL: prefer the explicitly targeted device, then the most
+  // recently seen device that reported an endpoint.
+  function deviceAdbSerial(deviceId) {
+    load();
+    const wanted = String(deviceId || '').trim();
+    if (wanted) {
+      const device = state.devices.find(row => row.id === wanted);
+      return device && device.adb_serial ? device.adb_serial : '';
+    }
+    const withSerial = state.devices
+      .filter(row => row.adb_serial)
+      .sort((a, b) => String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')));
+    return withSerial.length ? withSerial[0].adb_serial : '';
   }
   function nextTask(deviceId) {
     load();
@@ -636,6 +669,7 @@ function createPaymentService(options = {}) {
     cancelIntent,
     registerDevice,
     deviceRendererUrl,
+    deviceAdbSerial,
     nextTask,
     deviceResult,
     tokenForSite,

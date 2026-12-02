@@ -175,6 +175,17 @@ async function main() {
   assert.equal(service.deviceRendererUrl('phone-1'), '');
   service.registerDevice({ device_id: 'phone-1', name: 'Phone', renderer_url: 'https://render.local/shot' });
   assert.equal(service.deviceRendererUrl(), 'https://render.local/shot');
+  // Device-level adb tunnel endpoint: validated as host:port, cleared when
+  // invalid, and resolvable per device and via the most-recent fallback.
+  assert.equal(service.deviceAdbSerial('phone-1'), '');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', adb_serial: '39.108.179.250:6005' });
+  assert.equal(service.deviceAdbSerial('phone-1'), '39.108.179.250:6005');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', adb_serial: 'not-a-serial' });
+  assert.equal(service.deviceAdbSerial('phone-1'), '');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', adb_serial: '1.2.3.4:70000' });
+  assert.equal(service.deviceAdbSerial('phone-1'), '');
+  service.registerDevice({ device_id: 'phone-1', name: 'Phone', adb_serial: '10.0.0.9:6005' });
+  assert.equal(service.deviceAdbSerial(), '10.0.0.9:6005');
   assert.equal(service.summary().intents >= 2, true);
 
   const app = express();

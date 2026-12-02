@@ -20,7 +20,7 @@ const { execFile } = require('node:child_process');
 
 const HOST = String(process.env.ADB_RENDERER_HOST || '127.0.0.1').trim();
 const PORT = intEnv('ADB_RENDERER_PORT', 18090, 1, 65535);
-const SERIAL = String(process.env.ADB_SERIAL || '39.108.179.250:6005').trim();
+const DEFAULT_SERIAL = String(process.env.ADB_SERIAL || '').trim();
 const TOKEN = String(process.env.ADB_RENDERER_TOKEN || '').trim();
 const WAIT_MS = intEnv('ADB_WAIT_MS', 6000, 1000, 30000);
 const ADB = String(process.env.ADB_BIN || 'adb').trim();
@@ -38,18 +38,30 @@ function log(message) {
   console.log('[' + new Date().toISOString() + '] ' + message);
 }
 
-function adb(args, timeout = 30000) {
+function serialValue(value) {
+  const text = String(value || '').trim();
+  if (!text || text.length > 255) return '';
+  const match = /^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\]):(\d{1,5})$/.exec(text);
+  if (!match) return '';
+  const port = Number(match[1]);
+  return port >= 1 && port <= 65535 ? text : '';
+}
+
+function adbRaw(args, timeout = 30000) {
   return new Promise((resolve, reject) => {
-    const full = SERIAL ? ['-s', SERIAL, ...args] : args;
-    execFile(ADB, full, { timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(ADB, args, { timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const detail = String(stderr || error.message || '').trim().slice(0, 500);
-        reject(new Error('adb ' + full.join(' ') + ' failed: ' + detail));
+        reject(new Error('adb ' + args.join(' ') + ' failed: ' + detail));
         return;
       }
       resolve(String(stdout || ''));
     });
   });
+}
+
+function adb(serial, args, timeout = 30000) {
+  return adbRaw(serial ? ['-s', serial, ...args] : args, timeout);
 }
 
 function sleep(ms) {
@@ -63,21 +75,21 @@ function serialize(task) {
   return run;
 }
 
-async function ensureConnected() {
-  await adb(['start-server'], 15000).catch(() => {});
-  if (SERIAL.includes(':')) await adb(['connect', SERIAL], 15000).catch(() => {});
+async function ensureConnected(serial) {
+  await adbRaw(['start-server'], 15000).catch(() => {});
+  if (serial && serial.includes(':')) await adbRaw(['connect', serial], 15000).catch(() => {});
 }
 
-async function capture(url) {
-  await ensureConnected();
-  await adb(['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 10000).catch(() => {});
-  await adb(['shell', 'wm', 'dismiss-keyguard'], 10000).catch(() => {});
-  await adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url], 20000);
+async function capture(serial, url) {
+  await ensureConnected(serial);
+  await adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 10000).catch(() => {});
+  await adb(serial, ['shell', 'wm', 'dismiss-keyguard'], 10000).catch(() => {});
+  await adb(serial, ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url], 20000);
   await sleep(WAIT_MS);
-  await adb(['shell', 'screencap', '-p', REMOTE_SHOT], 40000);
+  await adb(serial, ['shell', 'screencap', '-p', REMOTE_SHOT], 40000);
   const local = path.join(os.tmpdir(), 'ih-render-' + process.pid + '-' + Date.now() + '.png');
   try {
-    await adb(['pull', REMOTE_SHOT, local], 40000);
+    await adb(serial, ['pull', REMOTE_SHOT, local], 40000);
     const bytes = fs.readFileSync(local);
     if (bytes.length < 8 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) {
       throw new Error('capture is not a PNG');
@@ -85,8 +97,8 @@ async function capture(url) {
     return bytes;
   } finally {
     fs.rmSync(local, { force: true });
-    adb(['shell', 'rm', '-f', REMOTE_SHOT], 10000).catch(() => {});
-    adb(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], 10000).catch(() => {});
+    adb(serial, ['shell', 'rm', '-f', REMOTE_SHOT], 10000).catch(() => {});
+    adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_HOME'], 10000).catch(() => {});
   }
 }
 
@@ -108,9 +120,9 @@ const server = http.createServer((req, res) => {
   res.setTimeout(REQUEST_TIMEOUT_MS);
   const pathname = (req.url || '').split('?')[0];
   if (req.method === 'GET' && pathname === '/health') {
-    ensureConnected()
-      .then(() => adb(['devices'], 10000))
-      .then(out => send(res, 200, { ok: true, serial: SERIAL, devices: out.trim() }))
+    ensureConnected(DEFAULT_SERIAL)
+      .then(() => adbRaw(['devices'], 10000))
+      .then(out => send(res, 200, { ok: true, serial: DEFAULT_SERIAL, devices: out.trim() }))
       .catch(error => send(res, 503, { ok: false, error: String(error.message || error) }));
     return;
   }
@@ -136,9 +148,15 @@ const server = http.createServer((req, res) => {
     try { input = JSON.parse(body || '{}'); } catch { return send(res, 400, { ok: false, error: 'invalid_json' }); }
     const url = String(input.url || '').trim();
     if (!/^https?:\/\//i.test(url) || url.length > 4000) return send(res, 400, { ok: false, error: 'invalid_url' });
-    serialize(() => capture(url))
+    let serial = DEFAULT_SERIAL;
+    if (Object.prototype.hasOwnProperty.call(input, 'serial') && String(input.serial || '').trim()) {
+      serial = serialValue(input.serial);
+      if (!serial) return send(res, 400, { ok: false, error: 'invalid_serial' });
+    }
+    if (!serial) return send(res, 400, { ok: false, error: 'serial_required' });
+    serialize(() => capture(serial, url))
       .then(bytes => {
-        log('shot ok ' + url.slice(0, 120) + ' (' + bytes.length + ' bytes)');
+        log('shot ok serial=' + serial + ' ' + url.slice(0, 120) + ' (' + bytes.length + ' bytes)');
         send(res, 200, { image: 'data:image/png;base64,' + bytes.toString('base64') });
       })
       .catch(error => {
@@ -150,8 +168,8 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  log('adb renderer listening on ' + HOST + ':' + PORT + ' serial=' + SERIAL);
-  ensureConnected().catch(error => log('initial adb connect failed: ' + error.message));
+  log('adb renderer listening on ' + HOST + ':' + PORT + ' default_serial=' + (DEFAULT_SERIAL || '(per-request)'));
+  if (DEFAULT_SERIAL) ensureConnected(DEFAULT_SERIAL).catch(error => log('initial adb connect failed: ' + error.message));
 });
 
 process.on('SIGTERM', () => server.close(() => process.exit(0)));

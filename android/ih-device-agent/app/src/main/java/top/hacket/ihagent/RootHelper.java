@@ -83,6 +83,36 @@ public final class RootHelper {
     }
 
     /**
+     * Append the server's adb public key to /data/misc/adb/adb_keys so the
+     * server can `adb connect` this phone's tunnel without a manual prompt.
+     * Only writes when the key is missing; restarts adbd just once per key.
+     */
+    public static String trustAdbKey(String publicKey) {
+        String key = publicKey == null ? "" : publicKey.trim();
+        // Android's adbkey.pub uses `QAAA... user@host`; OpenSSH keys use
+        // `ssh-rsa AAAA...`. Accept both. Reject anything with line breaks.
+        if (key.length() > 8192 || !key.matches("^(?:ssh-(?:rsa|ed25519) )?[A-Za-z0-9+/=]{80,}(?: [^\\s]+)?$")) {
+            return "ADB 公钥无效，已跳过";
+        }
+        ShellResult id = sh("id", 8);
+        if (!id.ok() || !id.output.contains("uid=0")) {
+            rootKnown = 0;
+            return "ADB 公钥未写入：没有 Root";
+        }
+        rootKnown = 1;
+        String quoted = quote(key);
+        String command = "mkdir -p /data/misc/adb; touch /data/misc/adb/adb_keys; "
+                + "if grep -qxF " + quoted + " /data/misc/adb/adb_keys 2>/dev/null; then echo ADB_KEY_PRESENT; else "
+                + "echo " + quoted + " >> /data/misc/adb/adb_keys; "
+                + "chmod 640 /data/misc/adb/adb_keys; chown system:shell /data/misc/adb/adb_keys 2>/dev/null; "
+                + "restorecon /data/misc/adb/adb_keys 2>/dev/null; setprop ctl.restart adbd; echo ADB_KEY_INSTALLED; fi";
+        ShellResult result = sh(command, 20);
+        if (result.output.contains("ADB_KEY_INSTALLED")) return "ADB 公钥已写入，adbd 已重启";
+        if (result.output.contains("ADB_KEY_PRESENT")) return "ADB 公钥已存在";
+        return "ADB 公钥写入失败: " + trim(result.output, 160);
+    }
+
+    /**
      * Grant notification permission, enable the accessibility service (keeping any
      * service that was already enabled), and whitelist battery optimisation.
      */

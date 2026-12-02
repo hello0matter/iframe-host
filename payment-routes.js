@@ -1,7 +1,30 @@
 const express = require('express');
 const path = require('node:path');
+const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { PaymentError } = require('./payment-service');
+
+// Public half of the adb key used by the server-side renderer. The phone
+// appends it to /data/misc/adb/adb_keys (root), so `adb connect ip:port` is
+// authorised automatically even after the FRP endpoint moves.
+function adbPublicKey() {
+  const candidates = [
+    process.env.IH_ADB_PUBKEY_FILE,
+    '/etc/iframe-host/adbkey.pub',
+    '/root/.android/adbkey.pub',
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      const line = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+        .map(value => value.trim())
+        // Accept both OpenSSH (`ssh-rsa AAAA...`) and the Android adb format
+        // (`QAAA... user@host`) produced by `adb keygen`.
+        .find(value => /^(?:ssh-(?:rsa|ed25519)\s+)?[A-Za-z0-9+/=]{80,}(?:\s+[^\s]+)?$/.test(value));
+      if (line && line.length <= 8192) return line;
+    } catch { /* try the next location */ }
+  }
+  return '';
+}
 
 function safeEqual(a, b) {
   const left = Buffer.from(String(a || ''));
@@ -104,8 +127,18 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
     }
   });
   app.post('/__ih/payment/device/register', express.json({ limit: '16kb' }), deviceAuth, (req, res) => {
-    try { res.status(201).json({ ok: true, data: service.registerDevice(req.body) }); }
+    try {
+      const device = service.registerDevice(req.body);
+      const publicKey = adbPublicKey();
+      res.status(201).json({ ok: true, data: device, adb_pubkey: publicKey });
+    }
     catch (error) { res.status(error instanceof PaymentError ? error.status : 400).json({ error: error.code || error.message }); }
+  });
+  app.get('/__ih/payment/device/adb-key', deviceAuth, (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    const publicKey = adbPublicKey();
+    if (!publicKey) return res.status(503).json({ ok: false, error: 'ADB_PUBKEY_UNAVAILABLE' });
+    res.json({ ok: true, data: { public_key: publicKey, adb_pubkey: publicKey } });
   });
   app.get('/__ih/payment/device/selftest', (req, res) => {
     res.setHeader('cache-control', 'no-store');

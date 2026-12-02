@@ -225,7 +225,16 @@ function createOriginRechargeService(options = {}) {
       ...extra,
     };
   }
-  async function requestAutoScreenshot(config, vars, overrideUrl) {
+  function adbRendererUrl(config) {
+    // When the phone advertises an adb tunnel, screenshots are produced by the
+    // local sidecar (adb connect -> am start -> screencap -> adb pull). A
+    // loopback URL in the site config is honoured; anything else (an old
+    // external browser renderer) is ignored in favour of the local sidecar.
+    const configured = String(config.auto_screenshot_url || '').trim();
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(configured)) return configured;
+    return String(env.IH_ADB_RENDERER_URL || 'http://127.0.0.1:18090/shot').trim();
+  }
+  async function requestAutoScreenshot(config, vars, overrideUrl, adbSerial) {
     const url = String(overrideUrl || config.auto_screenshot_url || '').trim();
     if (!/^https?:\/\//i.test(url)) throw new OriginRechargeError('ORIGIN_SCREENSHOT_URL_INVALID', 'Auto screenshot URL is invalid', 409);
     const headers = browserHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' });
@@ -239,6 +248,10 @@ function createOriginRechargeService(options = {}) {
       amount: vars.amount || '',
       format: 'png',
     };
+    // Only sent to our local adb sidecar. The phone's tunnel endpoint may move
+    // whenever its FRP client switches servers, so it is reported by the phone
+    // on every registration/heartbeat instead of living in server config.
+    if (adbSerial) body.serial = adbSerial;
     const response = await request(url, { method: 'POST', headers, body: JSON.stringify(body) }, Math.max(config.timeout_ms || 20000, 30000));
     if (!response.ok) throw new OriginRechargeError('ORIGIN_SCREENSHOT_HTTP_' + response.status, 'Auto screenshot renderer HTTP ' + response.status, 502);
     let image = '';
@@ -377,15 +390,24 @@ function createOriginRechargeService(options = {}) {
       if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
       if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
       if (!qrContent && !qrImageUrl) {
-        if (config.auto_screenshot && (config.auto_screenshot_url || (paymentService && typeof paymentService.deviceRendererUrl === 'function'))) {
+        const targetDeviceId = site.payment && site.payment.device_id;
+        const deviceAdbSerial = paymentService && typeof paymentService.deviceAdbSerial === 'function'
+          ? paymentService.deviceAdbSerial(targetDeviceId)
+          : '';
+        const deviceRenderer = paymentService && typeof paymentService.deviceRendererUrl === 'function'
+          ? paymentService.deviceRendererUrl(targetDeviceId)
+          : '';
+        if (config.auto_screenshot && (deviceAdbSerial || config.auto_screenshot_url || deviceRenderer)) {
           try {
-            // Prefer the renderer URL that the target phone advertised (it may
-            // sit behind an FRP reverse proxy and never expose the phone's IP),
-            // then fall back to the site-level renderer URL.
-            const deviceRenderer = paymentService && typeof paymentService.deviceRendererUrl === 'function'
-              ? paymentService.deviceRendererUrl(site.payment && site.payment.device_id)
-              : '';
-            const shot = await requestAutoScreenshot(config, { payUrl, originRef, amount: intentAmount }, deviceRenderer);
+            const rendererUrl = deviceAdbSerial
+              ? adbRendererUrl(config)
+              : (deviceRenderer || config.auto_screenshot_url);
+            const shot = await requestAutoScreenshot(
+              config,
+              { payUrl, originRef, amount: intentAmount },
+              rendererUrl,
+              deviceAdbSerial
+            );
             if (shot) {
               const intentOrderRef = ('origin:' + String(originRef || '')).slice(0, 160);
               const created = paymentService.createIntent(site.id, {

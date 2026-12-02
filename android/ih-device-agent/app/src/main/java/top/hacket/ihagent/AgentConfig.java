@@ -14,7 +14,10 @@ public final class AgentConfig {
     public String siteId = "";
     public String deviceId = "";
     public String token = "";
-    public String rendererUrl = "";
+    // Public ip:port of this phone's adb tunnel (for example an FRP TCP
+    // forward to local adbd 5555). The server uses it to run adb connect,
+    // screencap and adb pull. No HTTP service runs on the phone.
+    public String adbSerial = "";
     public boolean autoConfirm = false;
     public boolean rootMode = false;
 
@@ -25,7 +28,13 @@ public final class AgentConfig {
         config.siteId = prefs.getString("site_id", "");
         config.deviceId = prefs.getString("device_id", "phone-1");
         config.token = prefs.getString("token", "");
-        config.rendererUrl = prefs.getString("renderer_url", "");
+        config.adbSerial = prefs.getString("adb_serial", "").trim();
+        if (config.adbSerial.isEmpty()) {
+            // One-time migration from the old "renderer URL" field. Only a
+            // bare host:port is accepted; old HTTP renderer URLs are ignored.
+            String legacy = prefs.getString("renderer_url", "").trim();
+            if (legacy.matches("^[A-Za-z0-9][A-Za-z0-9.-]*:\\d{1,5}$")) config.adbSerial = legacy;
+        }
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
         config.rootMode = prefs.getBoolean("root_mode", false);
         return config;
@@ -37,7 +46,8 @@ public final class AgentConfig {
                 .putString("site_id", siteId)
                 .putString("device_id", deviceId)
                 .putString("token", token)
-                .putString("renderer_url", rendererUrl)
+                .putString("adb_serial", adbSerial)
+                .remove("renderer_url")
                 .putBoolean("auto_confirm", autoConfirm)
                 .putBoolean("root_mode", rootMode)
                 .apply();
@@ -81,7 +91,8 @@ public final class AgentConfig {
             config.siteId = safe(uri.getQueryParameter("site"));
             config.deviceId = safe(uri.getQueryParameter("device"));
             config.token = safe(uri.getQueryParameter("token"));
-            config.rendererUrl = safe(uri.getQueryParameter("renderer"));
+            config.adbSerial = safe(uri.getQueryParameter("adb"));
+            if (config.adbSerial.isEmpty()) config.adbSerial = safe(uri.getQueryParameter("serial"));
             config.autoConfirm = "1".equals(uri.getQueryParameter("auto"));
             config.rootMode = "1".equals(uri.getQueryParameter("root"));
             if (config.baseUrl.isEmpty() || config.siteId.isEmpty() || config.token.isEmpty()) return null;

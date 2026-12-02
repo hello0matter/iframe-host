@@ -107,15 +107,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="截图渲染服务地址（可选，存本机，启动时上报服务器）"
+            android:text="ADB 隧道地址（可选，手机 frp/端口转发后的 ip:端口）"
             android:textColor="#374151"
             android:textSize="13sp" />
         <EditText
-            android:id="@+id/rendererUrl"
+            android:id="@+id/adbSerial"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://你的反代地址/shot"
-            android:inputType="textUri" />
+            android:hint="39.108.179.250:6005"
+            android:inputType="text" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="只填 ip:端口。服务器会自己 adb connect、screencap、adb pull；不需要 adb forward，也不在手机上跑 HTTP 服务。frp 换服务器时只改这里，服务器不用改。"
+            android:textColor="#6B7280"
+            android:textSize="12sp" />
 
         <CheckBox
             android:id="@+id/autoConfirm"

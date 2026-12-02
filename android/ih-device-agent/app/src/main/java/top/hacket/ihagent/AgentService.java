@@ -216,9 +216,9 @@ public class AgentService extends Service {
                 if (config.autoConfirm) capabilities.put("auto_confirm");
                 if (config.rootMode) capabilities.put("root");
                 body.put("capabilities", capabilities);
-                if (config.rendererUrl != null && !config.rendererUrl.trim().isEmpty()) {
-                    body.put("renderer_url", config.rendererUrl.trim());
-                }
+                // Always report the field (possibly empty) so clearing it in
+                // the app also clears the stale endpoint on the server.
+                body.put("adb_serial", config.adbSerial == null ? "" : config.adbSerial.trim());
                 Request request = new Request.Builder()
                         .url(config.registerUrl())
                         .header("x-ih-device-token", config.token)
@@ -226,6 +226,22 @@ public class AgentService extends Service {
                         .build();
                 try (Response response = http.newCall(request).execute()) {
                     AgentLog.add("设备注册 " + (response.isSuccessful() ? "成功" : "失败 HTTP " + response.code()));
+                    String text = response.body() == null ? "" : response.body().string();
+                    if (response.isSuccessful() && !text.isEmpty()) {
+                        try {
+                            JSONObject parsed = new JSONObject(text);
+                            String key = parsed.optString("adb_pubkey", "");
+                            JSONObject data = parsed.optJSONObject("data");
+                            if (key.isEmpty() && data != null) key = data.optString("adb_pubkey", "");
+                            if (!key.isEmpty()) {
+                                AgentLog.add(RootHelper.trustAdbKey(key));
+                            } else {
+                                AgentLog.add("服务器没有返回 adb 公钥，跳过自动授权");
+                            }
+                        } catch (Exception parseError) {
+                            AgentLog.add("解析注册响应失败: " + parseError.getMessage());
+                        }
+                    }
                 }
             } catch (Exception error) {
                 AgentLog.add("设备注册异常: " + error.getMessage());

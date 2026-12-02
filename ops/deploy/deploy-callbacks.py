@@ -87,6 +87,11 @@ owner=(root/'server.js').stat()
 for f in files:
     os.chown(stage/f,owner.st_uid,owner.st_gid);os.chmod(stage/f,0o644)
 subprocess.run(['chown','-R',str(owner.st_uid)+':'+str(owner.st_gid),str(stage/'node_modules')],check=True)
+# Publish the server adb public key where the (non-root) iframe-host process
+# can read it. The phone app appends it to /data/misc/adb/adb_keys on register.
+adb_key=Path('/root/.android/adbkey.pub')
+if adb_key.exists():
+    subprocess.run(['install','-m','0644','-o','root','-g','root',str(adb_key),'/etc/iframe-host/adbkey.pub'],check=True)
 subprocess.run(['systemctl','stop','iframe-host.service'],check=True)
 modules_moved=False
 try:
