@@ -177,13 +177,16 @@ function createOriginRechargeService(options = {}) {
     return Boolean((state.tokens[siteId] && state.tokens[siteId].refresh_token) || (config && config.refresh_token_env && env[config.refresh_token_env]));
   }
   async function request(url, options, timeout) {
+    const maxBytes = Number(options && options.maxBytes) || 1024 * 1024;
+    const fetchOptions = { ...options };
+    delete fetchOptions.maxBytes;
     const response = await fetchImpl(url, {
-      ...options,
+      ...fetchOptions,
       redirect: 'follow',
       signal: AbortSignal.timeout(timeout),
     });
     const text = await response.text();
-    if (text.length > 1024 * 1024) throw new OriginRechargeError('ORIGIN_RESPONSE_TOO_LARGE');
+    if (text.length > maxBytes) throw new OriginRechargeError('ORIGIN_RESPONSE_TOO_LARGE');
     let json = null;
     try { json = JSON.parse(text); } catch {}
     return {
@@ -252,14 +255,15 @@ function createOriginRechargeService(options = {}) {
     // whenever its FRP client switches servers, so it is reported by the phone
     // on every registration/heartbeat instead of living in server config.
     if (adbSerial) body.serial = adbSerial;
-    const response = await request(url, { method: 'POST', headers, body: JSON.stringify(body) }, Math.max(config.timeout_ms || 20000, 30000));
+    const SCREENSHOT_MAX_BYTES = 16 * 1024 * 1024;
+    const response = await request(url, { method: 'POST', headers, body: JSON.stringify(body), maxBytes: SCREENSHOT_MAX_BYTES }, Math.max(config.timeout_ms || 20000, 30000));
     if (!response.ok) throw new OriginRechargeError('ORIGIN_SCREENSHOT_HTTP_' + response.status, 'Auto screenshot renderer HTTP ' + response.status, 502);
     let image = '';
     if (response.json && typeof response.json === 'object') {
       image = String(response.json.image || response.json.data_url || (response.json.data && (response.json.data.image || response.json.data.data_url)) || '').trim();
     }
     if (!image) image = String(response.text || '').trim();
-    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > 2000000) {
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > SCREENSHOT_MAX_BYTES) {
       throw new OriginRechargeError('ORIGIN_SCREENSHOT_INVALID', 'Auto screenshot renderer did not return a valid inline image', 502);
     }
     return image;
@@ -937,8 +941,8 @@ function createOriginRechargeService(options = {}) {
       throw new OriginRechargeError('ORIGIN_QR_ORDER_EXPIRED', 'The origin order has expired', 409);
     }
     const image = String(value || '').trim();
-    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > 2000000) {
-      throw new OriginRechargeError('ORIGIN_QR_IMAGE_INVALID', 'QR image must be an inline PNG/JPEG/WebP under 2 MB', 400);
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(image) || image.length > 16 * 1024 * 1024) {
+      throw new OriginRechargeError('ORIGIN_QR_IMAGE_INVALID', 'QR image must be an inline PNG/JPEG/WebP under 16 MB', 400);
     }
     const site = siteById(job.site_id);
     if (!site || !paymentService) throw new OriginRechargeError('ORIGIN_PAYMENT_SERVICE_MISSING', 'Payment service is unavailable', 503);
