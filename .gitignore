@@ -30,3 +30,6 @@ local.properties
 
 # Production VMQ runtime data under /opt/iframe-host/vmq-runtime/
 vmq-runtime/
+
+tmp_*.png
+tmp_*.json
