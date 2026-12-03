@@ -104,11 +104,116 @@ function normalizeQr(value, baseUrl) {
   return { content: text, image: '' };
 }
 
+// ---- Screenshot QR validation -------------------------------------------
+// The Alipay cashier paints its QR asynchronously; an early capture is often a
+// loading screen with no QR at all. The phone cannot tell the difference and
+// reports a hard failure. Decoding the captured PNG on the server lets us keep
+// re-capturing until the QR is really visible before anything is dispatched.
+let qrTools = null;
+let qrToolsTried = false;
+let qrToolsError = '';
+function loadQrTools() {
+  if (qrToolsTried) return qrTools;
+  qrToolsTried = true;
+  try {
+    const { PNG } = require('pngjs');
+    const jsQR = require('jsqr');
+    qrTools = { PNG, jsQR };
+  } catch (error) {
+    qrToolsError = error && error.message ? String(error.message) : 'QR decoder unavailable';
+    qrTools = null;
+  }
+  return qrTools;
+}
+function qrDecoderAvailable() { loadQrTools(); return Boolean(qrTools); }
+function qrDecoderError() { return qrToolsError; }
+function decodeDataUriImage(value) {
+  const text = String(value || '').trim();
+  const match = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(text);
+  if (!match) return null;
+  const tools = loadQrTools();
+  if (!tools) return null;
+  let image;
+  try { image = tools.PNG.sync.read(Buffer.from(match[1].replace(/\s+/g, ''), 'base64')); } catch { return null; }
+  if (!image || !image.data || !image.width || !image.height) return null;
+  return { image, tools };
+}
+// Reduce the capture to a fraction of its size so decoding stays fast on a
+// small VPS. Returns the text of the first QR found, or ''.
+function decodeQrFromScreenshot(value, maxSide = 1600) {
+  const parsed = decodeDataUriImage(value);
+  if (!parsed) return '';
+  const { image, tools } = parsed;
+  // Try a downscaled frame first (fast), then the native resolution for small
+  // QR codes. jsQR is pure JS, so the second pass is only paid when needed.
+  for (const limit of [maxSide, 0]) {
+    const step = limit > 0 ? Math.max(1, Math.ceil(Math.max(image.width, image.height) / limit)) : 1;
+    const width = Math.floor(image.width / step);
+    const height = Math.floor(image.height / step);
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      const sourceRow = y * step * image.width;
+      for (let x = 0; x < width; x += 1) {
+        const from = (sourceRow + x * step) * 4;
+        const to = (y * width + x) * 4;
+        data[to] = image.data[from];
+        data[to + 1] = image.data[from + 1];
+        data[to + 2] = image.data[from + 2];
+        data[to + 3] = 255;
+      }
+    }
+    let result = null;
+    try { result = tools.jsQR(data, width, height, { inversionAttempts: 'attemptBoth' }); } catch { result = null; }
+    if (result && result.data) return String(result.data).trim().slice(0, 4096);
+    if (step === 1) break;
+  }
+  return '';
+}
+// Does the decoded QR belong to the expected Alipay order? Official checkout
+// pages embed the gateway URL in the QR; require the out_trade_no to match so
+// an unrelated QR (e.g. the account's own collection code) is never accepted.
+function decodedQrMatchesOrder(decoded, payUrl) {
+  if (!decoded) return false;
+  if (!isOfficialAlipayCheckout(payUrl)) return true;
+  let orderNo = '';
+  try {
+    const url = new URL(payUrl);
+    orderNo = url.searchParams.get('out_trade_no') || '';
+    // Official Alipay checkout puts the merchant order number inside the
+    // URL-encoded biz_content blob, not as a top-level query parameter.
+    if (!orderNo) {
+      const biz = url.searchParams.get('biz_content');
+      if (biz) {
+        const parsed = JSON.parse(biz);
+        if (parsed && parsed.out_trade_no) orderNo = String(parsed.out_trade_no);
+      }
+    }
+  } catch { orderNo = ''; }
+  if (!orderNo) return looksLikeQr(decoded);
+  let decodedText = decoded;
+  try { decodedText = decodeURIComponent(decoded); } catch {}
+  if (decodedText.includes(orderNo)) return true;
+  const biz = /biz_content=([^&]+)/.exec(decodedText);
+  if (biz) {
+    try {
+      const json = JSON.parse(decodeURIComponent(biz[1]));
+      if (json && json.out_trade_no === orderNo) return true;
+    } catch {}
+  }
+  // Official cashier QR codes are sometimes shortened to qr.alipay.com and
+  // carry no out_trade_no. They are still the QR painted by the cashier page,
+  // so accept them, but reject any decoded QR that names a different order.
+  if (/(?:^https?:\/\/qr\.alipay\.com\/|^alipays:\/\/)/i.test(decodedText)
+      && !/out_trade_no/i.test(decodedText)) return true;
+  return false;
+}
+
 function createOriginRechargeService(options = {}) {
   const stateFile = path.resolve(options.stateFile || path.join(process.cwd(), 'origin-recharge-state.json'));
   const getSites = options.getSites || (() => []);
   const paymentService = options.paymentService;
   const env = options.env || process.env;
+  const sleep = typeof options.sleep === 'function' ? options.sleep : (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const now = options.now || Date.now;
   const logger = options.logger || (() => {});
@@ -405,10 +510,19 @@ function createOriginRechargeService(options = {}) {
       write();
     }
 
+    // Fast retry after a phone-side failure: the origin order is still live and
+    // unpaid, so re-run the screenshot + dispatch against the SAME order rather
+    // than spending merchant balance on a new one. Set by the recovery loop.
+    let repush = false;
+    if (job.repush === true && payUrl && originRef) {
+      repush = true;
+      delete job.repush;
+      job.intent_id = job.intent_id || '';
+    }
     if (isOfficialAlipayCheckout(payUrl)) {
       if (isOfficialAlipayCheckout(qrContent)) qrContent = '';
       if (isOfficialAlipayCheckout(qrImageUrl)) qrImageUrl = '';
-      if (!qrContent && !qrImageUrl) {
+      if (!qrContent && !qrImageUrl || repush) {
         const targetDeviceId = site.payment && site.payment.device_id;
         const deviceAdbSerial = paymentService && typeof paymentService.deviceAdbSerial === 'function'
           ? paymentService.deviceAdbSerial(targetDeviceId)
@@ -416,18 +530,41 @@ function createOriginRechargeService(options = {}) {
         const deviceRenderer = paymentService && typeof paymentService.deviceRendererUrl === 'function'
           ? paymentService.deviceRendererUrl(targetDeviceId)
           : '';
-        if (config.auto_screenshot && (deviceAdbSerial || config.auto_screenshot_url || deviceRenderer)) {
+        if ((config.auto_screenshot || repush) && (deviceAdbSerial || config.auto_screenshot_url || deviceRenderer)) {
           try {
             const rendererUrl = deviceAdbSerial
               ? adbRendererUrl(config)
               : (deviceRenderer || config.auto_screenshot_url);
-            const shot = await requestAutoScreenshot(
-              config,
-              { payUrl, originRef, amount: intentAmount },
-              rendererUrl,
-              deviceAdbSerial
-            );
-            if (shot) {
+            // Capture, then (optionally) verify a QR is really visible before
+            // dispatching. Repeat a few times because the cashier renders its
+            // QR asynchronously; this avoids the phone "failed" round trip.
+            // A site can only demand a verified QR when the decoder is present;
+            // otherwise every capture would look empty and the job would fail
+            // forever. Surface a clear warning and use the old dispatch path.
+            const requireQr = config.auto_screenshot_require_qr === true && qrDecoderAvailable();
+            if (config.auto_screenshot_require_qr === true && !requireQr) {
+              event(job, 'auto_screenshot_qr_decoder_missing', { message: qrDecoderError() });
+            }
+            const maxAttempts = requireQr ? Math.max(1, Number(config.auto_screenshot_attempts) || 4) : 1;
+            const intervalMs = Math.max(1000, Number(config.auto_screenshot_interval_ms) || 4000);
+            let shot = '';
+            let qrDecoded = '';
+            for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+              shot = await requestAutoScreenshot(
+                config,
+                { payUrl, originRef, amount: intentAmount },
+                rendererUrl,
+                deviceAdbSerial
+              );
+              if (!shot || !requireQr) break;
+              qrDecoded = decodeQrFromScreenshot(shot);
+              if (decodedQrMatchesOrder(qrDecoded, payUrl)) break;
+              event(job, 'auto_screenshot_no_qr', { attempt, attempts: maxAttempts, decoded: Boolean(qrDecoded) });
+              write();
+              if (attempt < maxAttempts) await sleep(intervalMs);
+              else qrDecoded = '';
+            }
+            if (shot && (!requireQr || qrDecoded)) {
               const intentOrderRef = ('origin:' + String(originRef || '')).slice(0, 160);
               const created = paymentService.createIntent(site.id, {
                 adapter: 'generic',
@@ -436,8 +573,14 @@ function createOriginRechargeService(options = {}) {
                 currency: 'CNY',
                 channel: job.channel || 'alipay',
                 qr_image_url: shot,
+                // Keep the cashier URL as a fallback: if the phone cannot decode
+                // the screenshot it can still open the page and read the QR.
+                pay_url: payUrl,
+                // With a verified QR the phone can launch straight into the
+                // cashier from the decoded content, skipping its own decode.
+                qr_content: requireQr ? qrDecoded : '',
                 expires_at: expiresAt,
-                metadata: { vmq_pay_id: job.pay_id, origin_order_ref: originRef, origin_order_id: originOrderId, requested_amount: amount, recharge_job_id: job.id, qr_source: 'auto_screenshot' },
+                metadata: { vmq_pay_id: job.pay_id, origin_order_ref: originRef, origin_order_id: originOrderId, requested_amount: amount, recharge_job_id: job.id, qr_source: 'auto_screenshot', qr_verified: requireQr ? true : undefined },
               }, { source: 'origin_recharge' });
               let intent = created.intent;
               if (site.payment.auto_dispatch && !intent.task_id && ['normalized', 'awaiting_user_approval', 'needs_review'].includes(intent.status)) {
@@ -456,13 +599,19 @@ function createOriginRechargeService(options = {}) {
               job.qr_image_url = 'data:image/png;base64,...';
               job.recovery_status = 'manual';
               job.next_recovery_at = 0;
-              event(job, 'auto_screenshot_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: intentAmount, auto: true });
+              event(job, 'auto_screenshot_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: intentAmount, auto: true, qr_verified: requireQr ? true : false });
               prune();
               write();
               return clone(job);
             }
+            if (shot && requireQr) {
+              throw new OriginRechargeError('ORIGIN_SCREENSHOT_NO_QR', 'No scannable QR in the phone screenshot after ' + maxAttempts + ' attempts', 502);
+            }
           } catch (error) {
             event(job, 'auto_screenshot_failed', { message: sanitizeError(error) });
+            // A verified-QR site must not silently park the job: surface it as
+            // a retryable failure so the recovery loop can try again soon.
+            if (error && error.code === 'ORIGIN_SCREENSHOT_NO_QR') throw error;
           }
         }
         job.status = 'awaiting_qr_image';
@@ -782,7 +931,12 @@ function createOriginRechargeService(options = {}) {
       return seen > 0 && at - seen <= config.recovery_device_online_ms;
     });
   }
-  function isRecoveryEligible(job, at) {
+  // Minimum settle time after a phone task failure before re-opening the
+  // cashier page. Gives the agent a moment in case the failure was a race.
+  function configFastFailDelayMs(config) {
+    return Number(config && config.fastfail_delay_ms) > 0 ? Number(config.fastfail_delay_ms) : 5000;
+  }
+  function isRecoveryEligible(job, at, config) {
     if (!['failed', 'completed', 'awaiting_dispatch'].includes(job.status)) return false;
     if (job.auto_recovery !== true) return false;
     if (['exhausted', 'expired'].includes(job.recovery_status)) return false;
@@ -793,17 +947,53 @@ function createOriginRechargeService(options = {}) {
     // Once the QR has been shown to the phone, a second origin order could be
     // paid twice. Such jobs must be retried manually, never by the monitor.
     if (task && ['opened', 'user_confirmed', 'notification_seen'].includes(task.status)) return false;
+    // Fast-fail retry: the phone reported the task failed (e.g. the cashier
+    // page never produced a scannable QR). Nothing was paid, so we may retry
+    // the same origin order right away instead of waiting for it to expire.
+    if (task && task.status === 'failed' && job.origin_status !== 'EXPIRED' && job.origin_status !== 'CLOSED') {
+      const failedAt = parseTimestamp(task.failed_at);
+      if (failedAt > 0 && at - failedAt >= configFastFailDelayMs(config)) return true;
+    }
     const expiry = parseTimestamp((intent && intent.expires_at) || (task && task.payload && task.payload.expires_at) || job.expires_at);
     return expiry > 0 && expiry <= at;
   }
   function shouldResetForFresh(job, at) {
     if (isOfficialAlipayCheckout(job.pay_url) && !job.intent_id && !job.task_id) return false;
+    // If the phone only failed to open/scan the QR but the origin order is
+    // still live and unpaid, reuse it instead of spending the merchant balance
+    // on a brand-new order. This also applies when the job itself is still
+    // marked "completed" (it was dispatched, then the phone failed).
+    if (canReuseOriginOrder(job, at)) return false;
     if (job.status === 'failed') {
       if (job.intent_id || job.task_id) return true;
       if (job.expires_at && isExpired(job.expires_at, at)) return true;
       if (['ORIGIN_PAY_PAGE_REJECTED', 'ORIGIN_ORDER_REJECTED'].includes(job.error_code)) return true;
       return false;
     }
+    return true;
+  }
+  // Fast fail is bounded: after a few attempts, let the normal expiry/timeout
+  // path take over so we do not hammer the cashier page forever.
+  const FASTFAIL_MAX_ATTEMPTS = 5;
+  function shouldFastFailRetry(job, at) {
+    // Count re-pushes of the same origin order separately from the normal
+    // recovery budget: sharing one counter would exhaust a healthy fast-retry
+    // sequence after only a few attempts.
+    if (Number(job.fastfail_attempts || 0) >= FASTFAIL_MAX_ATTEMPTS) return false;
+    return canReuseOriginOrder(job, at);
+  }
+  // The phone reported a failure, but the origin order is still within its
+  // validity window and is not known to be paid. Re-pushing the phone task
+  // against the same order is both faster and cheaper than creating a new one.
+  function canReuseOriginOrder(job, at) {
+    if (!job.origin_order_id || !job.pay_url) return false;
+    if (['COMPLETED', 'PAID', 'EXPIRED', 'CLOSED', 'CANCELLED', 'CANCELED'].includes(String(job.origin_status || '').toUpperCase())) return false;
+    const expiry = parseTimestamp(job.expires_at);
+    if (!(expiry > at)) return false;
+    const task = jobTask(job);
+    if (!task || task.status !== 'failed') return false;
+    const intent = jobIntent(job);
+    if (intent && ['settled', 'fulfilled'].includes(intent.status)) return false;
     return true;
   }
   function resetForFresh(job) {
@@ -845,8 +1035,11 @@ function createOriginRechargeService(options = {}) {
         write();
         continue;
       }
-      if (Number(job.next_recovery_at || 0) > at) continue;
-      if (!isRecoveryEligible(job, at)) continue;
+      // A failed phone task on a still-live order may retry immediately,
+      // without waiting for the normal backoff window.
+      const fastFail = shouldFastFailRetry(job, at);
+      if (!fastFail && Number(job.next_recovery_at || 0) > at) continue;
+      if (!isRecoveryEligible(job, at, config)) continue;
       if (!deviceIsOnline(site, job, config)) {
         job.recovery_status = 'waiting_device';
         job.next_recovery_at = at + config.recovery_interval_ms;
@@ -861,13 +1054,40 @@ function createOriginRechargeService(options = {}) {
         job.last_recovery_at = nowIso(now);
         job.next_recovery_at = 0;
         job.recovery_status = 'running';
-        event(job, 'recovery_started', { attempt: job.recovery_attempts });
+        event(job, 'recovery_started', { attempt: job.recovery_attempts, fast_fail: fastFail });
         if (shouldResetForFresh(job, at)) resetForFresh(job);
         else {
+          // Never re-open a cashier that has already been paid: the origin site
+          // does not notify us, so ask before re-dispatching the same order.
+          if (job.origin_order_id) {
+            try {
+              const verified = await verifyOrigin(job.id);
+              if (verified && ['COMPLETED', 'PAID'].includes(String(verified.origin_status || '').toUpperCase())) {
+                job.recovery_status = 'succeeded';
+                job.next_recovery_at = 0;
+                event(job, 'recovery_skipped_paid', { origin_status: verified.origin_status });
+                write();
+                count += 1;
+                continue;
+              }
+            } catch {}
+          }
+          // Reusing a live origin order after a phone-side failure: retire the
+          // failed/cancelled intent so createIntent() mints a fresh one and
+          // re-dispatches a brand-new phone task against the SAME order.
+          if (job.intent_id && paymentService && typeof paymentService.cancelIntent === 'function') {
+            try { paymentService.cancelIntent(job.intent_id); } catch {}
+          }
+          delete job.intent_id;
+          delete job.task_id;
+          // Force run() to re-screenshot and re-dispatch the phone task even
+          // though the origin order reference already exists.
+          job.repush = true;
+          job.fastfail_attempts = Number(job.fastfail_attempts || 0) + 1;
           job.status = 'queued';
           job.error = '';
           job.error_code = '';
-          event(job, 'recovery_retry');
+          event(job, 'recovery_retry', { reuse_order: true, origin_order_id: job.origin_order_id || '', fastfail_attempt: job.fastfail_attempts });
         }
         write();
         const result = await processJob(job.id);

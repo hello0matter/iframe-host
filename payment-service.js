@@ -103,6 +103,15 @@ function normalizeOriginRecharge(raw) {
   const recoveryMaxAge = Number(source.recovery_max_age_ms ?? 86400000);
   const recoveryDeviceOnline = Number(source.recovery_device_online_ms ?? 120000);
   const autoScreenshotUrlText = typeof source.auto_screenshot_url === 'string' ? source.auto_screenshot_url.trim() : '';
+  // How hard to try to obtain a screenshot that actually contains a decodable
+  // QR. The official Alipay cashier renders its QR asynchronously, so an early
+  // capture is often a blank/loading page even with the right follow-up tap.
+  const autoScreenshotAttempts = Number(source.auto_screenshot_attempts ?? 4);
+  const autoScreenshotInterval = Number(source.auto_screenshot_interval_ms ?? 4000);
+  if (!Number.isInteger(autoScreenshotAttempts) || autoScreenshotAttempts < 1 || autoScreenshotAttempts > 10) throw new Error('payment: invalid auto screenshot attempts');
+  if (!Number.isInteger(autoScreenshotInterval) || autoScreenshotInterval < 1000 || autoScreenshotInterval > 30000) throw new Error('payment: invalid auto screenshot interval');
+  const fastfailDelay = Number(source.fastfail_delay_ms ?? 5000);
+  if (!Number.isInteger(fastfailDelay) || fastfailDelay < 1000 || fastfailDelay > 120000) throw new Error('payment: invalid fast-fail delay');
   if (autoScreenshotUrlText && !/^https?:\/\//i.test(autoScreenshotUrlText)) throw new Error('payment: invalid auto screenshot URL');
   if (!Number.isInteger(recoveryInterval) || recoveryInterval < 15000 || recoveryInterval > 3600000) throw new Error('payment: invalid recovery interval');
   if (!Number.isInteger(recoveryMaxInterval) || recoveryMaxInterval < recoveryInterval || recoveryMaxInterval > 3600000) throw new Error('payment: invalid recovery maximum interval');
@@ -152,6 +161,17 @@ function normalizeOriginRecharge(raw) {
     auto_screenshot_selector: typeof source.auto_screenshot_selector === 'string' ? source.auto_screenshot_selector.trim().slice(0, 200) : '',
     auto_screenshot_tap_x: clampFraction(source.auto_screenshot_tap_x),
     auto_screenshot_tap_y: clampFraction(source.auto_screenshot_tap_y),
+    auto_screenshot_attempts: autoScreenshotAttempts,
+    auto_screenshot_interval_ms: autoScreenshotInterval,
+    // When on, a screenshot is only accepted if the server can decode a QR
+    // from it (and an official Alipay URL embedded in it matches the order).
+    // Off keeps the previous "dispatch whatever was captured" behaviour.
+    auto_screenshot_require_qr: source.auto_screenshot_require_qr === true,
+    // A phone task failure caused by our own dispatch (cashier did not show a
+    // scannable QR) is retried against the SAME live origin order after this
+    // delay, instead of waiting ~1 minute for the order to expire and paying
+    // the merchant fee again for a new one.
+    fastfail_delay_ms: fastfailDelay,
     // Auto password entry for Android pay pages that require a payment
     // password (business/enterprise Alipay accounts cannot use password-free
     // quick pay). The password is entered on the phone by the device agent;
@@ -581,6 +601,11 @@ function createPaymentService(options = {}) {
     task.status = status;
     task.completed_at = nowIso(now);
     task.message = String(input.message || '').slice(0, 2000);
+    // When the phone reports a hard failure (e.g. the cashier page never
+    // rendered a scannable QR), record the exact moment so the origin-recharge
+    // recovery loop can retry promptly instead of waiting for the whole origin
+    // order to expire.
+    if (status === 'failed') task.failed_at = nowIso(now);
     const intent = state.intents.find(row => row.id === task.intent_id);
     if (intent) {
       event(intent, 'device_task_result', { task_id: task.id, status, message: task.message });

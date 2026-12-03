@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "express": "^4.21.2",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "qrcode": "^1.5.4",
     "quickjs-emscripten": "0.32.0",
     "ua-parser-js": "^2.0.4"
   }

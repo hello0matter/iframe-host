@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { createOriginRechargeService } = require('./origin-recharge-service');
+const QRCode = require('qrcode');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ih-origin-recharge-test-'));
 const calls = [];
@@ -123,6 +124,7 @@ async function main() {
       IH_ORIGIN_8888_REFRESH_TOKEN: 'origin-refresh',
     },
     fetchImpl,
+    sleep: async () => {},
   });
 
   const queued = origin.enqueue({ site_id: 's1', pay_id: 'sub2_TEST_1', amount: '2.02', channel: 'alipay' });
@@ -709,7 +711,253 @@ async function main() {
     }
   }
 
-  console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, recovery safety and phone dispatch.');
+  // --- Screenshot QR verification -----------------------------------------
+  // The Alipay cashier paints its QR asynchronously. When verification is on,
+  // an early screenshot with no QR must never be dispatched to the phone: it
+  // has to be retried and then surface a retryable failure.
+  {
+    const blankPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const payId = 'QR-VERIFY-EMPTY';
+    let shots = 0;
+    const verifySite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '', pay_page_qr_regex: '',
+        auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+        auto_screenshot_require_qr: true,
+        auto_screenshot_attempts: 3,
+        auto_screenshot_interval_ms: 1000,
+      },
+    }) };
+    const verifyPayment = createPaymentService({ stateFile: path.join(tmp, 'verify-empty-payment.json'), getSites: () => [verifySite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+    const verifyOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'verify-empty-origin.json'),
+      getSites: () => [verifySite],
+      paymentService: verifyPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      fetchImpl: async (url) => {
+        if (url.includes('/payment/orders')) return response({ code: 0, data: {
+          order_id: 9800, out_trade_no: payId, pay_amount: 1.01,
+          pay_url: 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: payId })),
+          expires_at: '2027-12-01T00:00:00Z',
+        } });
+        if (url === 'https://render.test/shot') { shots += 1; return response({ image: blankPng }); }
+        return response({ code: 404 }, url, 404);
+      },
+      sleep: async () => {},
+    });
+    const verifyJob = await verifyOrigin.process(verifyOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
+    assert.equal(verifyJob.status, 'failed');
+    assert.equal(verifyJob.error_code, 'ORIGIN_SCREENSHOT_NO_QR');
+    assert.equal(verifyJob.task_id, undefined, 'an unverified screenshot must not be dispatched');
+    assert.equal(shots, 3, 'all configured capture attempts are used');
+    assert.equal(verifyJob.events.filter(e => e.type === 'auto_screenshot_no_qr').length, 3);
+  }
+
+  // A screenshot that contains a QR for a DIFFERENT order must be rejected;
+  // the phone would otherwise pay someone else's code.
+  {
+    const otherOrder = 'SOMEONE-ELSE-1';
+    const otherQr = await QRCode.toDataURL('https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: otherOrder })), { width: 320, margin: 2 });
+    const payId = 'QR-VERIFY-WRONG';
+    const wrongSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '', pay_page_qr_regex: '',
+        auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+        auto_screenshot_require_qr: true,
+        auto_screenshot_attempts: 1,
+        auto_screenshot_interval_ms: 1000,
+      },
+    }) };
+    const wrongPayment = createPaymentService({ stateFile: path.join(tmp, 'verify-wrong-payment.json'), getSites: () => [wrongSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+    const wrongOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'verify-wrong-origin.json'),
+      getSites: () => [wrongSite],
+      paymentService: wrongPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      fetchImpl: async (url) => {
+        if (url.includes('/payment/orders')) return response({ code: 0, data: {
+          order_id: 9850, out_trade_no: payId, pay_amount: 1.01,
+          pay_url: 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: payId })),
+          expires_at: '2027-12-01T00:00:00Z',
+        } });
+        if (url === 'https://render.test/shot') return response({ image: otherQr });
+        return response({ code: 404 }, url, 404);
+      },
+      sleep: async () => {},
+    });
+    const wrongJob = await wrongOrigin.process(wrongOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
+    assert.equal(wrongJob.status, 'failed');
+    assert.equal(wrongJob.error_code, 'ORIGIN_SCREENSHOT_NO_QR');
+  }
+
+  // A screenshot with the matching QR is accepted, decoded on the server and
+  // passed to the phone so it can launch directly instead of decoding again.
+  {
+    const payId = 'QR-VERIFY-OK';
+    const goodQr = await QRCode.toDataURL('https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: payId })), { width: 320, margin: 2 });
+    const okSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '', pay_page_qr_regex: '',
+        auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+        auto_screenshot_require_qr: true,
+        auto_screenshot_attempts: 4,
+        auto_screenshot_interval_ms: 1000,
+      },
+    }) };
+    const okPayment = createPaymentService({ stateFile: path.join(tmp, 'verify-ok-payment.json'), getSites: () => [okSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+    const okOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'verify-ok-origin.json'),
+      getSites: () => [okSite],
+      paymentService: okPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      fetchImpl: async (url) => {
+        if (url.includes('/payment/orders')) return response({ code: 0, data: {
+          order_id: 9900, out_trade_no: payId, pay_amount: 1.01,
+          pay_url: 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: payId })),
+          expires_at: '2027-12-01T00:00:00Z',
+        } });
+        if (url === 'https://render.test/shot') return response({ image: goodQr });
+        return response({ code: 404 }, url, 404);
+      },
+      sleep: async () => {},
+    });
+    const okJob = await okOrigin.process(okOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
+    assert.equal(okJob.status, 'completed');
+    const okTask = okPayment.getTask(okJob.task_id);
+    assert.ok(String(okTask.payload.qr_content).includes(payId), 'decoded QR content is sent to the phone');
+    assert.equal(okTask.payload.pay_url, 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: payId })), 'cashier URL stays as a fallback');
+    assert.ok(okJob.events.some(e => e.type === 'auto_screenshot_dispatched' && e.qr_verified === true));
+  }
+
+  // --- Fast re-push of the SAME live origin order ---------------------------
+  // The phone reported a hard failure (e.g. no scannable QR). The origin order
+  // is still live and unpaid, so the monitor must reuse it after a short delay
+  // instead of waiting for expiry and spending the merchant balance again.
+  {
+    let fastClock = Date.now();
+    let orderCount = 0;
+    const fastSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '', pay_page_qr_regex: '',
+        auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+        auto_screenshot_attempts: 1,
+        fastfail_delay_ms: 5000,
+      },
+    }) };
+    const fastPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const fastPayment = createPaymentService({
+      stateFile: path.join(tmp, 'fastfail-payment.json'), getSites: () => [fastSite],
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' }, now: () => fastClock,
+    });
+    const fastOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'fastfail-origin.json'), getSites: () => [fastSite],
+      paymentService: fastPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      now: () => fastClock, sleep: async () => {},
+      fetchImpl: async (url) => {
+        // Status lookup appends the order id to the creation URL.
+        if (url.endsWith('/9950')) return response({ code: 0, data: { order_id: 9950, status: 'UNPAID', amount: 1.01 } });
+        if (url.includes('/payment/orders')) {
+          orderCount += 1;
+          return response({ code: 0, data: {
+            order_id: 9950, out_trade_no: 'FAST-ORDER-1', pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: 'FAST-ORDER-1' })),
+            expires_at: new Date(fastClock + 60000).toISOString(),
+          } });
+        }
+        if (url === 'https://render.test/shot') return response({ image: fastPng });
+        return response({ html: '<html>cashier</html>' }, url, 404);
+      },
+    });
+    fastPayment.registerDevice({ device_id: 'phone-1', name: 'phone' });
+    const fastQueued = fastOrigin.enqueue({ site_id: 's1', pay_id: 'FAST-PAY-1', amount: '1.01' });
+    const fastDispatched = await fastOrigin.process(fastQueued.job.id);
+    assert.equal(fastDispatched.status, 'completed');
+    assert.ok(fastDispatched.task_id);
+    const beforeTask = fastDispatched.task_id;
+    const originOrderId = fastDispatched.origin_order_id;
+    assert.equal(orderCount, 1);
+
+    // The phone cannot decode the capture and reports failure.
+    fastPayment.deviceResult({ task_id: beforeTask, device_id: 'phone-1', status: 'failed', message: 'no qr_content, qr_image_url or pay_url' });
+    fastClock += 5500;
+    assert.equal(await fastOrigin.recoverDue(5, { siteId: 's1' }), 1);
+    const fastAfter = fastOrigin.list('s1').find(job => job.id === fastQueued.job.id);
+    assert.equal(fastAfter.origin_order_id, originOrderId, 'the same origin order is reused');
+    assert.equal(orderCount, 1, 'no new origin order is created for a fast re-push');
+    assert.notEqual(fastAfter.task_id, beforeTask, 'a fresh phone task is dispatched');
+    assert.ok(fastAfter.events.some(e => e.type === 'recovery_retry' && e.reuse_order === true));
+    assert.ok(fastAfter.events.some(e => e.type === 'recovery_started' && e.fast_fail === true));
+  }
+
+  // If the origin order was in fact paid, the monitor must never re-dispatch
+  // it: ask the origin first and record recovery_skipped_paid instead.
+  {
+    let paidClock = Date.now();
+    const paidSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: {
+        ...site.payment.recharge,
+        qr_api_url: '', pay_page_qr_regex: '',
+        auto_screenshot: true, auto_screenshot_url: 'https://render.test/shot',
+        auto_screenshot_attempts: 1,
+        fastfail_delay_ms: 5000,
+      },
+    }) };
+    const paidPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    let paidOrderCalls = 0;
+    let verifyCalls = 0;
+    let verifyStatus = 'UNPAID';
+    const paidPayment = createPaymentService({
+      stateFile: path.join(tmp, 'paid-payment.json'), getSites: () => [paidSite],
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' }, now: () => paidClock,
+    });
+    const paidOrigin = createOriginRechargeService({
+      stateFile: path.join(tmp, 'paid-origin.json'), getSites: () => [paidSite],
+      paymentService: paidPayment,
+      env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' },
+      now: () => paidClock, sleep: async () => {},
+      fetchImpl: async (url) => {
+        // Status lookups append the order id to the order-creation URL, so
+        // check the more specific path first.
+        if (url.endsWith('/9960')) { verifyCalls += 1; return response({ code: 0, data: { order_id: 9960, status: verifyStatus, amount: 1.01 } }); }
+        if (url.includes('/payment/orders')) {
+          paidOrderCalls += 1;
+          return response({ code: 0, data: {
+            order_id: 9960, out_trade_no: 'PAID-ORDER-1', pay_amount: 1.01,
+            pay_url: 'https://openapi.alipay.com/gateway.do?biz_content=' + encodeURIComponent(JSON.stringify({ out_trade_no: 'PAID-ORDER-1' })),
+            expires_at: new Date(paidClock + 60000).toISOString(),
+          } });
+        }
+        if (url === 'https://render.test/shot') return response({ image: paidPng });
+        return response({ html: '<html>cashier</html>' }, url, 404);
+      },
+    });
+    paidPayment.registerDevice({ device_id: 'phone-1', name: 'phone' });
+    const paidQueued = paidOrigin.enqueue({ site_id: 's1', pay_id: 'PAID-PAY-1', amount: '1.01' });
+    const paidDispatched = await paidOrigin.process(paidQueued.job.id);
+    assert.equal(paidDispatched.status, 'completed');
+    const paidTask = paidDispatched.task_id;
+    paidPayment.deviceResult({ task_id: paidTask, device_id: 'phone-1', status: 'failed', message: 'phone failed' });
+    verifyStatus = 'COMPLETED';
+    paidClock += 5500;
+    assert.equal(await paidOrigin.recoverDue(5, { siteId: 's1' }), 1);
+    const paidAfter = paidOrigin.list('s1').find(job => job.id === paidQueued.job.id);
+    assert.ok(verifyCalls >= 1, 'the origin is queried before re-dispatching');
+    assert.equal(paidAfter.task_id, paidTask, 'the already-paid task is never replaced');
+    assert.equal(paidOrderCalls, 1, 'no new origin order is created');
+    assert.ok(paidAfter.events.some(e => e.type === 'recovery_skipped_paid'));
+  }
+
+  console.log('PASS: origin recharge amount control, idempotency, order creation, cashier QR lookup, QR compatibility, screenshot QR verification, fast reuse of a live order, paid-order guard, recovery safety and phone dispatch.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

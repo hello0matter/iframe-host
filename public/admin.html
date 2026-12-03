@@ -205,16 +205,22 @@
 <label class="field">Screenshot selector<input id="sitePaymentRechargeAutoScreenshotSelector" placeholder=".qrcode img"><span class="hint">Optional CSS selector for the QR element. Leave blank to let the renderer capture the payment area.</span></label><label class="field">Follow-up tap X (0-1)<input id="sitePaymentRechargeAutoTapX" type="number" step="0.001" min="0" max="1" placeholder="0.09"><span class="hint">Optional. Tap at this fraction of screen width before the screenshot; the Alipay cashier opens a login form, tap the scan tab (~0.09) to reveal the QR.</span></label><label class="field">Follow-up tap Y (0-1)<input id="sitePaymentRechargeAutoTapY" type="number" step="0.001" min="0" max="1" placeholder="0.26"><span class="hint">Optional. Tap at this fraction of screen width before the screenshot; the Alipay cashier opens a login form, tap the scan tab (~0.09) to reveal the QR.</span></label>
 </div>
 <div class="row">
-<label class="field">Payment password (auto-enter)<input id="sitePaymentRechargeAutoPayPassword" type="password" autocomplete="off" placeholder="Leave blank to keep current"><span class="hint">Only for Android pay pages that require a password (business Alipay cannot use password-free quick pay). Leave blank to keep the saved value; type a new value to replace it. Prefer the env-var option below in production.</span></label>
-<label class="field">Password env variable<input id="sitePaymentRechargeAutoPayPasswordEnv" value="IH_PAY_PASSWORD"><span class="hint">Variable name only. Used when the field above is blank. Put the real password in the server environment file, never in the page.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayPassword">Payment password (auto-enter)<input id="sitePaymentRechargeAutoPayPassword" type="password" autocomplete="off" placeholder="Leave blank to keep current"><span class="hint" data-i18n="payment.rechargeAutoPayPasswordHint">Only for Android pay pages that require a password (business Alipay cannot use password-free quick pay). Leave blank to keep the saved value; type a new value to replace it. Prefer the env-var option below in production.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayPasswordEnv">Password env variable<input id="sitePaymentRechargeAutoPayPasswordEnv" value="IH_PAY_PASSWORD"><span class="hint" data-i18n="payment.rechargeAutoPayPasswordEnvHint">Variable name only. Used when the field above is blank. Put the real password in the server environment file, never in the page.</span></label>
 </div>
 <div class="row">
-<label class="field">Password box top-left X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX1" type="number" step="0.001" min="0" max="1" placeholder="0.05" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY1" type="number" step="0.001" min="0" max="1" placeholder="0.66" style="max-width:80px;display:inline-block"><span class="hint">Top-left corner of the password input box, as a fraction of screen width/height. The phone taps the box centre.</span></label>
-<label class="field">Password box bottom-right X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX2" type="number" step="0.001" min="0" max="1" placeholder="0.65" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY2" type="number" step="0.001" min="0" max="1" placeholder="0.74" style="max-width:80px;display:inline-block"><span class="hint">Bottom-right corner of the password input box. All four corners are required to enable auto password entry.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayBoxTopLeft">Password box top-left X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX1" type="number" step="0.001" min="0" max="1" placeholder="0.05" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY1" type="number" step="0.001" min="0" max="1" placeholder="0.66" style="max-width:80px;display:inline-block"><span class="hint" data-i18n="payment.rechargeAutoPayBoxTopLeftHint">Top-left corner of the password input box, as a fraction of screen width/height. The phone taps the box centre.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayBoxBottomRight">Password box bottom-right X / Y (0-1)<input id="sitePaymentRechargeAutoPayBoxX2" type="number" step="0.001" min="0" max="1" placeholder="0.65" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayBoxY2" type="number" step="0.001" min="0" max="1" placeholder="0.74" style="max-width:80px;display:inline-block"><span class="hint" data-i18n="payment.rechargeAutoPayBoxBottomRightHint">Bottom-right corner of the password input box. All four corners are required to enable auto password entry.</span></label>
 </div>
 <div class="row">
-<label class="field">OK button tap X / Y (0-1)<input id="sitePaymentRechargeAutoPayOkX" type="number" step="0.001" min="0" max="1" placeholder="0.78" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayOkY" type="number" step="0.001" min="0" max="1" placeholder="0.70" style="max-width:80px;display:inline-block"><span class="hint">Where to tap the confirm/OK button. Different account types (business vs personal) use different layouts, so each site keeps its own coordinates. Leave blank to find the button by the text below.</span></label>
-<label class="field">OK button text<input id="sitePaymentRechargeAutoPayOkText" value="OK"><span class="hint">Fallback when OK coordinates are blank: the phone finds a button with this text.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayOkTap">OK button tap X / Y (0-1)<input id="sitePaymentRechargeAutoPayOkX" type="number" step="0.001" min="0" max="1" placeholder="0.78" style="max-width:80px;display:inline-block"><input id="sitePaymentRechargeAutoPayOkY" type="number" step="0.001" min="0" max="1" placeholder="0.70" style="max-width:80px;display:inline-block"><span class="hint" data-i18n="payment.rechargeAutoPayOkTapHint">Where to tap the confirm/OK button. Different account types (business vs personal) use different layouts, so each site keeps its own coordinates. Leave blank to find the button by the text below.</span></label>
+<label class="field" data-i18n="payment.rechargeAutoPayOkText">OK button text<input id="sitePaymentRechargeAutoPayOkText" value="OK"><span class="hint" data-i18n="payment.rechargeAutoPayOkTextHint">Fallback when OK coordinates are blank: the phone finds a button with this text.</span></label>
+</div>
+<div class="row">
+<label class="field" data-i18n="payment.rechargeRequireQr">Verify the QR really is in the screenshot<select id="sitePaymentRechargeRequireQr"><option value="false" data-i18n="payment.rechargeRequireQrOff">Off — dispatch whatever was captured</option><option value="true" data-i18n="payment.rechargeRequireQrOn">On — decode the image and re-capture until a QR is visible (recommended)</option></select><span class="hint" data-i18n="payment.rechargeRequireQrHint">The Alipay cashier paints its QR asynchronously, so an early screenshot is often a loading page. With this on, the server decodes each capture and only dispatches once a real QR is visible, which stops most "phone task failed" retries.</span></label>
+<label class="field" data-i18n="payment.rechargeScreenshotAttempts">Screenshot attempts<input id="sitePaymentRechargeScreenshotAttempts" type="number" min="1" max="10" step="1" value="4"><span class="hint" data-i18n="payment.rechargeScreenshotAttemptsHint">How many captures to try before giving up (1-10). Used only when verification is on.</span></label>
+<label class="field" data-i18n="payment.rechargeScreenshotInterval">Interval between captures (ms)<input id="sitePaymentRechargeScreenshotInterval" type="number" min="1000" max="30000" step="500" value="4000"><span class="hint" data-i18n="payment.rechargeScreenshotIntervalHint">Wait between captures (1000-30000 ms). Must fit inside the ~1 minute origin order window.</span></label>
+<label class="field" data-i18n="payment.rechargeFastFailDelay">Fast re-push after a phone failure (ms)<input id="sitePaymentRechargeFastFailDelay" type="number" min="1000" max="120000" step="1000" value="5000"><span class="hint" data-i18n="payment.rechargeFastFailDelayHint">When the phone reports a failure but the origin order is still live and unpaid, re-dispatch the SAME order after this delay instead of waiting for it to expire and paying for a new one.</span></label>
 </div>
 <div class="row">
 <label class="field">Test amount<input id="sitePaymentRechargeTestAmount" value="1.00"><span class="hint">Creates a real unpaid order at the original site; it does not move money.</span></label>
@@ -393,6 +399,28 @@ en: {
 "site.certBusy":"Another certificate job is running. Try again shortly.",
 "site.certFailed":"Certificate request failed. Check /var/log/iframe-host-cert.log on the server.",
 "site.certTimeout":"Timed out waiting for the certificate worker. Check the server log.",
+"payment.rechargeAutoPayPassword":"Payment password (auto-enter)",
+"payment.rechargeAutoPayPasswordHint":"Only for Android pay pages that require a password (business Alipay cannot use password-free quick pay). Leave blank to keep the saved value; type a new value to replace it. Prefer the env-var option below in production.",
+"payment.rechargeAutoPayPasswordEnv":"Password env variable",
+"payment.rechargeAutoPayPasswordEnvHint":"Variable name only. Used when the field above is blank. Put the real password in the server environment file, never in the page.",
+"payment.rechargeAutoPayBoxTopLeft":"Password box top-left X / Y (0-1)",
+"payment.rechargeAutoPayBoxTopLeftHint":"Top-left corner of the password input box, as a fraction of screen width/height. The phone taps the box centre.",
+"payment.rechargeAutoPayBoxBottomRight":"Password box bottom-right X / Y (0-1)",
+"payment.rechargeAutoPayBoxBottomRightHint":"Bottom-right corner of the password input box. All four corners are required to enable auto password entry.",
+"payment.rechargeAutoPayOkTap":"OK button tap X / Y (0-1)",
+"payment.rechargeAutoPayOkTapHint":"Where to tap the confirm/OK button. Different account types (business vs personal) use different layouts, so each site keeps its own coordinates. Leave blank to find the button by the text below.",
+"payment.rechargeAutoPayOkText":"OK button text",
+"payment.rechargeAutoPayOkTextHint":"Fallback when OK coordinates are blank: the phone finds a button with this text.",
+"payment.rechargeRequireQr":"Verify the QR really is in the screenshot",
+"payment.rechargeRequireQrOff":"Off — dispatch whatever was captured",
+"payment.rechargeRequireQrOn":"On — decode the image and re-capture until a QR is visible (recommended)",
+"payment.rechargeRequireQrHint":"The Alipay cashier paints its QR asynchronously, so an early screenshot is often a loading page. With this on, the server decodes each capture and only dispatches once a real QR is visible, which stops most \"phone task failed\" retries.",
+"payment.rechargeScreenshotAttempts":"Screenshot attempts",
+"payment.rechargeScreenshotAttemptsHint":"How many captures to try before giving up (1-10). Used only when verification is on.",
+"payment.rechargeScreenshotInterval":"Interval between captures (ms)",
+"payment.rechargeScreenshotIntervalHint":"Wait between captures (1000-30000 ms). Must fit inside the ~1 minute origin order window.",
+"payment.rechargeFastFailDelay":"Fast re-push after a phone failure (ms)",
+"payment.rechargeFastFailDelayHint":"When the phone reports a failure but the origin order is still live and unpaid, re-dispatch the SAME order after this delay instead of waiting for it to expire and paying for a new one.",
 },
 zh: {
 "title":"代理管理后台",
@@ -550,6 +578,28 @@ zh: {
 "site.certBusy":"已有证书任务在执行，请稍后再试。",
 "site.certFailed":"证书申请失败，请查看服务器上的 /var/log/iframe-host-cert.log。",
 "site.certTimeout":"等待证书任务超时，请查看服务器日志。",
+"payment.rechargeAutoPayPassword":"支付密码（自动输入）",
+"payment.rechargeAutoPayPasswordHint":"只用于需要输入密码的安卓付款页（企业支付宝不能用免密快捷支付）。留空表示保留已保存的密码；填新值就替换。生产环境建议用下面的环境变量。",
+"payment.rechargeAutoPayPasswordEnv":"密码环境变量",
+"payment.rechargeAutoPayPasswordEnvHint":"只填变量名。上面留空时用这个。真实密码放在服务器环境变量文件里，不要写进页面。",
+"payment.rechargeAutoPayBoxTopLeft":"密码框左上角 X / Y（0-1）",
+"payment.rechargeAutoPayBoxTopLeftHint":"密码输入框的左上角，按屏幕宽高的比例填写。手机会点这个框的中心。",
+"payment.rechargeAutoPayBoxBottomRight":"密码框右下角 X / Y（0-1）",
+"payment.rechargeAutoPayBoxBottomRightHint":"密码输入框的右下角。四个坐标都填了才会启用自动输入密码。",
+"payment.rechargeAutoPayOkTap":"确认按钮点击 X / Y（0-1）",
+"payment.rechargeAutoPayOkTapHint":"点确认/OK 按钮的位置。企业账户和个人账户的布局不一样，所以每个站点单独存坐标。留空就按下面的文字找按钮。",
+"payment.rechargeAutoPayOkText":"确认按钮文字",
+"payment.rechargeAutoPayOkTextHint":"坐标留空时用：手机按这段文字找按钮。",
+"payment.rechargeRequireQr":"校验截图里真的有二维码",
+"payment.rechargeRequireQrOff":"关闭 — 截到什么就派什么",
+"payment.rechargeRequireQrOn":"开启 — 解码图片，直到截到二维码再派（推荐）",
+"payment.rechargeRequireQrHint":"支付宝收银台的二维码是异步渲染的，截早了往往只是加载页。开启后服务器会解码每一张截图，只有真的出现二维码才派发，能挡掉大部分「手机任务失败」的重推。",
+"payment.rechargeScreenshotAttempts":"截图尝试次数",
+"payment.rechargeScreenshotAttemptsHint":"最多截几次（1-10）。只在开启校验时生效。",
+"payment.rechargeScreenshotInterval":"两次截图间隔（毫秒）",
+"payment.rechargeScreenshotIntervalHint":"两次截图之间等多久（1000–30000 毫秒）。要能放进原站订单约 1 分钟的有效期里。",
+"payment.rechargeFastFailDelay":"手机失败后快速重推（毫秒）",
+"payment.rechargeFastFailDelayHint":"手机报失败、但原站订单还没过期也没付款时，等这么久就用同一张订单重新派发，而不是等它过期再花钱建新单。",
 }
 };
 let LANG = localStorage.getItem('proxyAdminLang') || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
@@ -1179,6 +1229,10 @@ function loadPaymentForm(config = {}) {
   $('sitePaymentRechargeAutoScreenshotSelector').value = recharge.auto_screenshot_selector || '';
   $('sitePaymentRechargeAutoTapX').value = recharge.auto_screenshot_tap_x === '' || recharge.auto_screenshot_tap_x == null ? '' : recharge.auto_screenshot_tap_x;
   $('sitePaymentRechargeAutoTapY').value = recharge.auto_screenshot_tap_y === '' || recharge.auto_screenshot_tap_y == null ? '' : recharge.auto_screenshot_tap_y;
+  $('sitePaymentRechargeRequireQr').value = String(recharge.auto_screenshot_require_qr === true);
+  $('sitePaymentRechargeScreenshotAttempts').value = recharge.auto_screenshot_attempts == null ? 4 : recharge.auto_screenshot_attempts;
+  $('sitePaymentRechargeScreenshotInterval').value = recharge.auto_screenshot_interval_ms == null ? 4000 : recharge.auto_screenshot_interval_ms;
+  $('sitePaymentRechargeFastFailDelay').value = recharge.fastfail_delay_ms == null ? 5000 : recharge.fastfail_delay_ms;
   $('sitePaymentRechargeAutoPayPassword').value = '';
   $('sitePaymentRechargeAutoPayPassword').placeholder = recharge.auto_pay_password ? '已设置（留空保持不变）' : '留空则不启用';
   $('sitePaymentRechargeAutoPayPasswordEnv').value = recharge.auto_pay_password_env || 'IH_PAY_PASSWORD';
@@ -1333,6 +1387,10 @@ function collectPaymentForm() {
       auto_screenshot_selector: $('sitePaymentRechargeAutoScreenshotSelector').value.trim(),
       auto_screenshot_tap_x: $('sitePaymentRechargeAutoTapX').value.trim(),
       auto_screenshot_tap_y: $('sitePaymentRechargeAutoTapY').value.trim(),
+      auto_screenshot_require_qr: $('sitePaymentRechargeRequireQr').value === 'true',
+      auto_screenshot_attempts: Number($('sitePaymentRechargeScreenshotAttempts').value || 4),
+      auto_screenshot_interval_ms: Number($('sitePaymentRechargeScreenshotInterval').value || 4000),
+      fastfail_delay_ms: Number($('sitePaymentRechargeFastFailDelay').value || 5000),
       auto_pay_password: $('sitePaymentRechargeAutoPayPassword').value,
       auto_pay_password_env: $('sitePaymentRechargeAutoPayPasswordEnv').value.trim() || 'IH_PAY_PASSWORD',
       auto_pay_box_x1: $('sitePaymentRechargeAutoPayBoxX1').value.trim(),
