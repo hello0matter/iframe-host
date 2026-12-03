@@ -349,6 +349,15 @@ function createOriginRechargeService(options = {}) {
     let intentAmount = String(job.pay_amount || '').trim();
 
     if (!originRef) {
+      // The auto-screenshot path needs the phone to open + screenshot the order
+      // within its ~1 minute lifetime. If the phone agent is offline, hold the
+      // job instead of creating an order that would expire unused (this was the
+      // cause of "screenshot taken from the site page but nothing paid").
+      const usesDevice = config.auto_screenshot === true
+        && site.payment && site.payment.default_execution === "qr_open_device";
+      if (usesDevice && !deviceOnlineNow(site, config)) {
+        throw new OriginRechargeError("ORIGIN_DEVICE_OFFLINE", "Phone agent is offline; holding before creating an expiring origin order", 503);
+      }
       const body = renderValue(config.body_template, vars);
       let token = tokenFor(site.id);
       if (!token) throw new OriginRechargeError('ORIGIN_TOKEN_MISSING', 'Origin access token is not configured', 409);
@@ -736,6 +745,27 @@ function createOriginRechargeService(options = {}) {
     job.next_recovery_at = now() + delay;
     event(job, 'recovery_scheduled', { status, delay_ms: delay, next_recovery_at: job.next_recovery_at });
   }
+  // Is the target phone agent online right now? Used before creating a
+  // time-limited origin order so we never create an order that will expire
+  // unused while the phone is unreachable (the order lives ~1 minute and the
+  // phone must screenshot it immediately).
+  function deviceOnlineNow(site, config) {
+    if (!paymentService || typeof paymentService.devices !== "function") return true;
+    const devices = paymentService.devices();
+    // No device registered at all: nothing to be "offline". Do not block, so
+    // manual / not-yet-paired setups keep working (the screenshot step will
+    // simply fall through to awaiting a manual QR as before).
+    if (!devices.length) return true;
+    const wanted = (site.payment && site.payment.device_id) || "";
+    const windowMs = (config && config.recovery_device_online_ms) || 120000;
+    const at = now();
+    const candidates = wanted ? devices.filter(d => d.id === wanted) : devices;
+    if (!candidates.length) return true;
+    return candidates.some(device => {
+      const seen = parseTimestamp(device.last_seen_at);
+      return seen > 0 && at - seen <= windowMs;
+    });
+  }
   function deviceIsOnline(site, job, config) {
     if (!config.recovery_require_device_online) return true;
     if (!paymentService || typeof paymentService.devices !== 'function') return true;
@@ -870,16 +900,25 @@ function createOriginRechargeService(options = {}) {
     try {
       return await run(job);
     } catch (error) {
-      job.status = 'failed';
       job.error_code = error.code || 'ORIGIN_RECHARGE_FAILED';
       job.error = sanitizeError(error);
-      event(job, 'failed', { code: job.error_code, message: job.error });
       const site = siteById(job.site_id);
       const config = configFor(site);
-      if (config && config.recovery_enabled && job.auto_recovery === true) scheduleRecovery(job, config, 'retry_scheduled');
+      if (job.error_code === 'ORIGIN_DEVICE_OFFLINE') {
+        // Not a real failure: the phone agent was unreachable so we held off
+        // creating the expiring origin order. Retry once the device is back.
+        job.status = 'failed';
+        job.recovery_status = 'waiting_device';
+        event(job, 'device_offline_hold', { message: job.error });
+        if (config && config.recovery_enabled && job.auto_recovery === true) scheduleRecovery(job, config, 'waiting_device');
+      } else {
+        job.status = 'failed';
+        event(job, 'failed', { code: job.error_code, message: job.error });
+        if (config && config.recovery_enabled && job.auto_recovery === true) scheduleRecovery(job, config, 'retry_scheduled');
+      }
       prune();
       write();
-      logger('origin recharge failed: ' + job.error);
+      if (job.error_code !== 'ORIGIN_DEVICE_OFFLINE') logger('origin recharge failed: ' + job.error);
       return clone(job);
     } finally {
       processing.delete(jobId);
@@ -1024,6 +1063,56 @@ function createOriginRechargeService(options = {}) {
     write();
     return await processJob(job.id);
   }
+  async function redrive(jobId) {
+    // Safe "redo" for an order whose QR was dispatched but which the phone never
+    // paid (the pay page expired before the phone could act: e.g. the phone was
+    // offline during its ~1 minute window and only received the task later).
+    // We confirm with the origin that the order is NOT paid first; only then do
+    // we create a fresh order. A paid order is never re-created (that would
+    // double-charge the origin merchant balance).
+    load();
+    const job = findJob(jobId);
+    if (!job) throw new OriginRechargeError('ORIGIN_RECHARGE_NOT_FOUND', 'Origin recharge job not found', 404);
+    const site = siteById(job.site_id);
+    const config = configFor(site);
+    if (!site || !config || !config.enabled) throw new OriginRechargeError('ORIGIN_RECHARGE_DISABLED', 'Original-site recharge is disabled', 409);
+    if (!job.origin_order_id) throw new OriginRechargeError('ORIGIN_ORDER_MISSING', 'This job has no origin order id yet', 409);
+    const intent = jobIntent(job);
+    if (intent && ['settled', 'fulfilled'].includes(intent.status)) {
+      throw new OriginRechargeError('ORIGIN_REDRIVE_ALREADY_SETTLED', 'This order is already settled; refusing to re-drive', 409);
+    }
+    // Confirm the real state at the origin before doing anything destructive.
+    try {
+      await verifyOrigin(jobId);
+    } catch (error) {
+      throw new OriginRechargeError('ORIGIN_REDRIVE_VERIFY_FAILED', 'Cannot verify origin order before re-driving; refusing to risk a double payment', 502);
+    }
+    const st = String(job.origin_status || '').toUpperCase();
+    if (['COMPLETED', 'PAID'].includes(st)) {
+      throw new OriginRechargeError('ORIGIN_REDRIVE_ALREADY_PAID', 'Origin order is already paid; refusing to re-drive', 409);
+    }
+    const expired = ['EXPIRED', 'CLOSED', 'CANCELLED', 'CANCELED'].includes(st)
+      || (parseTimestamp(job.expires_at) > 0 && parseTimestamp(job.expires_at) <= now());
+    const task = jobTask(job);
+    const taskUnpaid = task && !['user_confirmed', 'notification_seen'].includes(task.status);
+    if (!expired && !taskUnpaid) {
+      throw new OriginRechargeError('ORIGIN_REDRIVE_NOT_SAFE', 'Order is neither expired nor confirmed unpaid; refusing to re-drive', 409);
+    }
+    if (job.intent_id && paymentService && typeof paymentService.cancelIntent === 'function') {
+      try { paymentService.cancelIntent(job.intent_id); } catch {}
+    }
+    for (const key of ['origin_order_ref', 'origin_order_id', 'pay_url', 'qr_content', 'qr_image_data', 'qr_image_url', 'xpay_order_id', 'expires_at', 'pay_amount', 'intent_id', 'task_id', 'origin_status']) delete job[key];
+    job.recovery_attempts = 0;
+    job.recovery_started_at = '';
+    job.recovery_status = 'manual';
+    job.next_recovery_at = 0;
+    job.status = 'queued';
+    job.error = '';
+    job.error_code = '';
+    event(job, 'redrive_requested', { previous_origin_status: st });
+    write();
+    return await processJob(job.id);
+  }
   function status(siteId) {
     load();
     const site = siteById(siteId);
@@ -1061,7 +1150,7 @@ function createOriginRechargeService(options = {}) {
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { enqueue, process: processJob, processPending, retry, attachQrImage, resumeToPhone, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
+  return { enqueue, process: processJob, processPending, retry, redrive, attachQrImage, resumeToPhone, recoverDue, list, status, tokenForSite: tokenFor, verifyOrigin, syncStatuses, start, stop };
 }
 
 module.exports = { OriginRechargeError, createOriginRechargeService };

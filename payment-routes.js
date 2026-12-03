@@ -307,6 +307,17 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
       res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
     }
   });
+  router.post('/recharge/:id/redrive', async (req, res) => {
+    if (!originRecharge || typeof originRecharge.redrive !== 'function') {
+      return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
+    }
+    try {
+      const job = await originRecharge.redrive(req.params.id);
+      res.json({ ok: true, data: job });
+    } catch (error) {
+      res.status(error instanceof PaymentError ? error.status : 400).json({ ok: false, message: error.code || error.message });
+    }
+  });
   router.post('/recharge/:id/qr', async (req, res) => {
     if (!originRecharge || typeof originRecharge.attachQrImage !== 'function') {
       return res.status(503).json({ ok: false, message: 'ORIGIN_RECHARGE_UNAVAILABLE' });
