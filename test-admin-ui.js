@@ -19,6 +19,24 @@ assert.ok(source.includes('/__ih/vmq/checkout/'));
 assert.ok(html.includes('id="siteInjectJs"'));
 assert.ok(source.includes("$('siteInjectJs').value=site.inject_js||''"));
 assert.ok(source.includes("inject_js:$('siteInjectJs').value"));
+// The site form is very long: Save must live in the sticky header so it is
+// reachable without scrolling to the bottom, and the certificate action must
+// not sit inside the two-column target/domains grid.
+assert.equal((html.match(/id="siteSave"/g) || []).length, 1, 'exactly one Save button');
+assert.match(html, /class="header modal-head"[\s\S]*?id="siteSave"[\s\S]*?id="siteSaveStatus"/);
+assert.match(html, /class="route-extra"[\s\S]*?id="siteCertButton"/);
+// The site form is very long: Save must live in the sticky header so it is
+// reachable without scrolling to the bottom, and the certificate action must
+// not sit inside the two-column target/domains grid.
+assert.equal((html.match(/id="siteSave"/g) || []).length, 1, 'exactly one Save button');
+assert.match(html, /class="header modal-head"[\s\S]*?id="siteSave"[\s\S]*?id="siteSaveStatus"/);
+assert.match(html, /class="route-extra"[\s\S]*?id="siteCertButton"/);
+// The site form is very long: Save must live in the sticky header so it is
+// reachable without scrolling to the bottom, and the certificate action must
+// not sit inside the two-column target/domains grid.
+assert.equal((html.match(/id="siteSave"/g) || []).length, 1, 'exactly one Save button');
+assert.match(html, /class="header modal-head"[\s\S]*?id="siteSave"[\s\S]*?id="siteSaveStatus"/);
+assert.match(html, /class="route-extra"[\s\S]*?id="siteCertButton"/);
 
 const elements = new Map();
 let focused = '';
