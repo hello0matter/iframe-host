@@ -255,6 +255,12 @@ async function main() {
     if (request.url === "/scope-mutate.json") {
       return { contentType: "application/json", body: JSON.stringify({ value: "json-marker", all: "all-marker" }) };
     }
+    if (request.url === "/domain-rule.json") {
+      return { contentType: "application/json", body: JSON.stringify({
+        api_base_url: `https://127.0.0.1:${upstreamOnePort}`,
+        custom_endpoints: [{ name: "OpenAI", endpoint: `https://127.0.0.1:${upstreamOnePort}/v1` }],
+      }) };
+    }
     if (request.url === "/form-mutate") {
       return { contentType: "application/x-www-form-urlencoded", body: "token=abc&n=1" };
     }
@@ -523,6 +529,19 @@ async function main() {
   }) });
   assert.ok((await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.css`)).text.includes("SCOPED-ALL"), 'legacy rule without scope must still apply to CSS');
   assert.deepStrictEqual((await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.json`)).json, { value: "json-marker", all: "SCOPED-ALL" }, 'legacy rule without scope must still apply to JSON');
+  // Rules that swap the upstream host for the proxy host must run while the
+  // JSON still contains the absolute URL. Collapsing same-origin URLs to "/"
+  // first makes such rules silently miss, hiding settings in the public API.
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({
+    replace_rules: [
+      { pattern: `https://127.0.0.1:${upstreamOnePort}`, replacement: "https://proxy.test", mode: "literal", scope: "json" },
+    ],
+  }) });
+  const domainRuleJson = await request(`http://127.0.0.1:${proxyPort}/one/domain-rule.json`);
+  assert.deepStrictEqual(domainRuleJson.json, {
+    api_base_url: "https://proxy.test",
+    custom_endpoints: [{ name: "OpenAI", endpoint: "https://proxy.test/v1" }],
+  }, 'JSON host rules must run before same-origin URL rewriting');
   const badScope = await request(apiUrl("/api/sites/default"), { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ replace_rules: [{ pattern: "x", replacement: "y", mode: "literal", scope: "worker" }] }) });
   assert.strictEqual(badScope.response.status, 400);
   assert.ok(badScope.json.message.includes("scope"), badScope.text);

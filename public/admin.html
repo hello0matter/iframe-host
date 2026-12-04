@@ -723,6 +723,13 @@ en: [
     '<b>Regular expression</b> uses JavaScript <code>RegExp</code> with the global flag. Escape dots and slashes, for example <code>https?:\\/\\/old\\.example\\.com</code>.',
     'Keep patterns specific. A short pattern such as <code>100</code> also changes IDs, timestamps and unrelated prices.'
   ]},
+  { h: 'Find the API and field behind a missing control', items: [
+    'Open the proxied page, press <b>F12</b>, go to <b>Network</b>, and filter by <b>Fetch/XHR</b>. Reload the page and clear the list. The endpoint that fills the missing area is usually an API JSON response, not the HTML document.',
+    'Search the loaded JavaScript for the visible label or a related English word (for example <code>API endpoint</code> or <code>config.toml</code>). The nearby object assignment tells you the field name; then use <b>Audit Logs</b> and filter that API path to see the real JSON structure.',
+    'Prefer a response value rule when you need to change one JSON field. Set the URL pattern to the API path, target to JSON, and key to the full path such as <code>data.api_base_url</code>. Use <code>*</code> for arrays, for example <code>data.items[*].pay_amount</code>.',
+    'If a value is displayed but not present in the HTML, do not use a replacement rule on the HTML: the value arrives later. Find the JSON endpoint first. Use the browser console only to inspect, never to bypass a paid action or a security check.',
+    'If a site setting or endpoint disappears after proxying but exists on the upstream, check whether a replacement rule depends on an absolute upstream URL. Rules run before same-origin URLs are collapsed to <code>/</code>; a rule that never sees the original host cannot match.'
+  ]},
   { h: 'Typical edits', items: [
     'Change a link: find <code>https://upstream.example/pay</code> and replace it with your own URL.',
     'Change displayed text: find the exact sentence or label and replace it with the new wording.',
@@ -849,6 +856,13 @@ zh: [
     '<b>普通文本</b> 替换完全一致的子串（包括完整 URL），大多数修改都建议用它。',
     '<b>正则表达式</b> 使用 JavaScript <code>RegExp</code> 全局匹配。注意转义点和斜杠，例如 <code>https?:\\/\\/old\\.example\\.com</code>。',
     '模式要足够具体。像 <code>100</code> 这样过短的模式会误改 ID、时间戳和无关价格。'
+  ]},
+  { h: '页面缺控件时，怎么找接口和字段', items: [
+    '先在代理页按 <b>F12</b> 打开开发者工具，进入 <b>Network（网络）</b>，筛选 <b>Fetch/XHR</b>，刷新页面并清空列表。填充缺失区域的通常是某个 JSON 接口，不是 HTML 文档本身。',
+    '如果页面文字能搜到，就在已加载的 JS 里搜索这个文字或相关英文（例如 <code>API 端点</code>、<code>config.toml</code>）。附近的赋值语句会告诉你字段名；再到后台<b>审计日志</b>按这个接口路径筛选，查看真实返回的 JSON 结构。',
+    '只改某个 JSON 字段时，优先用“响应键值脚本”：URL 匹配填接口路径，取值位置选 JSON，键填完整路径，例如 <code>data.api_base_url</code>；数组用 <code>data.items[*].pay_amount</code>。',
+    '页面能看到、但 HTML 源码里没有的值，不要用 HTML 替换规则去改，它多半是接口返回后由前端渲染的。先定位 JSON 接口，再改对应字段。浏览器控制台只用于查看，不要用来绕过付费动作或安全校验。',
+    '如果原站有、代理后消失，重点检查替换规则是否依赖完整的原站绝对地址。规则会先于“同域名地址折叠成 <code>/</code>”执行；规则看不到原域名时就无法匹配。这类情况应选对响应类型，并确认规则在 JSON 改写前生效。'
   ]},
   { h: '常见修改示例', items: [
     '改链接：查找 <code>https://upstream.example/pay</code>，替换为你自己的地址。',

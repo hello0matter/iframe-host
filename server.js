@@ -1442,7 +1442,10 @@ function rewriteJs(js, origin, prefix, rules) {
 function rewriteJson(json, origin, prefix, rules) {
   function rewriteValue(value) {
     if (typeof value === "string") {
-      return applyRules(rewriteSingleUrl(value, origin, prefix), rules, "json");
+      // Apply configured replacements before same-origin URL collapsing. A
+      // rule that maps the upstream host to the proxy host must still see the
+      // original absolute URL; otherwise the proxy turns it into "/" first.
+      return rewriteSingleUrl(applyRules(value, rules, "json"), origin, prefix);
     }
     if (Array.isArray(value)) return value.map(rewriteValue);
     if (value && typeof value === "object") {
