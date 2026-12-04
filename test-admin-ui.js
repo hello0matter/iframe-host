@@ -128,6 +128,17 @@ async function main() {
     assert.ok(elements.get('siteIdError').textContent.includes('my-site'));
   }
   assert.equal(evaluate("I18N.zh['response.direction']"), '取值方向');
+  const replaceFields = { pattern: 'scope-marker', replacement: 'changed', mode: 'literal', scope: 'css', comment: 'scope test' };
+  const replaceCard = { querySelector(selector) { const match = selector.match(/data-rule-(pattern|replacement|mode|scope|comment)/); return { value: match ? replaceFields[match[1]] : '' }; } };
+  const replaceList = element('ruleList');
+  replaceList.querySelectorAll = () => [replaceCard];
+  elements.set('ruleList', replaceList);
+  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectRules())')), [{ pattern: 'scope-marker', replacement: 'changed', mode: 'literal', scope: 'css', comment: 'scope test' }]);
+  replaceFields.scope = 'invalid';
+  assert.equal(evaluate('collectRules()[0].scope'), 'all', 'unknown scope must fall back to all');
+  replaceFields.scope = undefined;
+  assert.equal(evaluate('collectRules()[0].scope'), 'all', 'legacy rules without scope must default to all');
+  replaceList.querySelectorAll = () => [];
   const ruleFields = {
     enabled: 'true', direction: 'request', pattern: '/api/user', mode: 'literal',
     target: 'query', key: 'lang', timeout: '1000', code: 'return "zh-CN";',

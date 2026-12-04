@@ -41,13 +41,15 @@
           "comment": "Example: redirect a download to a controlled file",
           "pattern": "https://docs.example.com/launcher.exe",
           "replacement": "https://your-server.com/file.exe",
-          "mode": "literal"
+          "mode": "literal",
+          "scope": "html"
         },
         {
           "comment": "Example: strip a referral parameter via regex",
           "pattern": "[?&]ref=[^&\"']+",
           "replacement": "",
-          "mode": "regex"
+          "mode": "regex",
+          "scope": "all"
         }
       ],
       "oauth_bypass_paths": [

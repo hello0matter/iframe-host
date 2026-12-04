@@ -141,6 +141,7 @@ async function main() {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tlsKeyPath, "-out", tlsCertPath, "-subj", "/CN=127.0.0.1", "-days", "1"], { stdio: "ignore" });
   fs.copyFileSync(SERVER_SOURCE, path.join(tmp, "server.js"));
   fs.copyFileSync(path.join(ROOT, 'api-proxy.js'), path.join(tmp, 'api-proxy.js'));
+  fs.copyFileSync(path.join(ROOT, 'json-path.js'), path.join(tmp, 'json-path.js'));
   for (const file of ['callback-service.js','callback-routes.js','callback-script-worker.js']) fs.copyFileSync(path.join(ROOT,file),path.join(tmp,file));
   for (const file of ['callback-admin.js','callback-browser.html']) fs.copyFileSync(path.join(ROOT,'public',file),path.join(adminPath,file));
   fs.copyFileSync(path.join(ROOT, 'captcha-service.js'), path.join(tmp, 'captcha-service.js'));
@@ -201,7 +202,7 @@ async function main() {
     if (request.url === "/page.html") {
       return {
         contentType: "text/html",
-        body: `<!doctype html><html><head><link href="http://127.0.0.1:${upstreamOnePort}/assets/site.css"><link href="//127.0.0.1:${upstreamOnePort}/assets/relative.css"></head><body><img src="http://127.0.0.1:${upstreamOnePort}/assets/logo.png">One<script>window.onload=function(){$('.signin-loader:first').click();};</script><script>window.onload=function(){$('#modal-system-notice').modal('show');};</script></body></html>`,
+        body: `<!doctype html><html><head><link href="http://127.0.0.1:${upstreamOnePort}/assets/site.css"><link href="//127.0.0.1:${upstreamOnePort}/assets/relative.css"></head><body><img src="http://127.0.0.1:${upstreamOnePort}/assets/logo.png">One html-marker all-marker<script>window.onload=function(){$('.signin-loader:first').click();};</script><script>window.onload=function(){$('#modal-system-notice').modal('show');};</script></body></html>`,
       };
     }
     if (request.url === "/assets/logo.png") {
@@ -244,6 +245,15 @@ async function main() {
     }
     if (request.url === "/header-mutate") {
       return { contentType: "text/plain", headers: { "x-upstream": "original" }, body: "ok" };
+    }
+    if (request.url === "/scope-mutate.css") {
+      return { contentType: "text/css", body: ".css-marker{color:red}/* all-marker */" };
+    }
+    if (request.url === "/scope-mutate.js") {
+      return { contentType: "application/javascript", body: "const jsMarker = 'js-marker'; // all-marker" };
+    }
+    if (request.url === "/scope-mutate.json") {
+      return { contentType: "application/json", body: JSON.stringify({ value: "json-marker", all: "all-marker" }) };
     }
     if (request.url === "/form-mutate") {
       return { contentType: "application/x-www-form-urlencoded", body: "token=abc&n=1" };
@@ -485,6 +495,39 @@ async function main() {
   assert.ok(formMutated.text.includes("n=1"), formMutated.text);
   const unaffectedPage = await request(`http://127.0.0.1:${proxyPort}/one/page.html`);
   assert.ok(unaffectedPage.text.includes("One"), "response rules must only affect matching URLs");
+
+  // A rule may be limited to one response type. Old rules without scope keep
+  // applying everywhere, and every request keeps its own filter context.
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({
+    replace_rules: [
+      { pattern: "all-marker", replacement: "SCOPED-ALL", mode: "literal", comment: "legacy default" },
+      { pattern: "css-marker", replacement: "SCOPED-CSS", mode: "literal", scope: "css", comment: "css only" },
+      { pattern: "js-marker", replacement: "SCOPED-JS", mode: "literal", scope: "js", comment: "js only" },
+      { pattern: "json-marker", replacement: "SCOPED-JSON", mode: "literal", scope: "json", comment: "json only" },
+      { pattern: "html-marker", replacement: "SCOPED-HTML", mode: "literal", scope: "html", comment: "html only" },
+    ],
+  }) });
+  const scopedCss = await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.css`);
+  assert.ok(scopedCss.text.includes("SCOPED-CSS") && scopedCss.text.includes("SCOPED-ALL"), scopedCss.text);
+  assert.ok(!scopedCss.text.includes("SCOPED-JS") && !scopedCss.text.includes("SCOPED-JSON") && !scopedCss.text.includes("SCOPED-HTML"), scopedCss.text);
+  const scopedJs = await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.js`);
+  assert.ok(scopedJs.text.includes("SCOPED-JS") && scopedJs.text.includes("SCOPED-ALL"), scopedJs.text);
+  assert.ok(!scopedJs.text.includes("SCOPED-CSS") && !scopedJs.text.includes("SCOPED-JSON") && !scopedJs.text.includes("SCOPED-HTML"), scopedJs.text);
+  const scopedJson = await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.json`);
+  assert.deepStrictEqual(scopedJson.json, { value: "SCOPED-JSON", all: "SCOPED-ALL" });
+  const scopedHtml = await request(`http://127.0.0.1:${proxyPort}/one/page.html`);
+  assert.ok(scopedHtml.text.includes("SCOPED-HTML") && scopedHtml.text.includes("SCOPED-ALL"), 'matching HTML scope must apply');
+  assert.ok(!scopedHtml.text.includes("SCOPED-CSS") && !scopedHtml.text.includes("SCOPED-JS") && !scopedHtml.text.includes("SCOPED-JSON"), 'scoped rules must not leak into HTML');
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({
+    replace_rules: [{ pattern: "all-marker", replacement: "SCOPED-ALL", mode: "literal" }],
+  }) });
+  assert.ok((await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.css`)).text.includes("SCOPED-ALL"), 'legacy rule without scope must still apply to CSS');
+  assert.deepStrictEqual((await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.json`)).json, { value: "json-marker", all: "SCOPED-ALL" }, 'legacy rule without scope must still apply to JSON');
+  const badScope = await request(apiUrl("/api/sites/default"), { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ replace_rules: [{ pattern: "x", replacement: "y", mode: "literal", scope: "worker" }] }) });
+  assert.strictEqual(badScope.response.status, 400);
+  assert.ok(badScope.json.message.includes("scope"), badScope.text);
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ replace_rules: [] }) });
+  assert.deepStrictEqual((await request(`http://127.0.0.1:${proxyPort}/one/scope-mutate.json`)).json, { value: "json-marker", all: "all-marker" }, 'removing rules must restore the original response');
 
   assert.ok(rulesUpdate.site.response_rules.every(rule => rule.direction === "response"), "legacy rules default to response");
   const rule = (target, key, code, extra = {}) => ({ enabled: true, direction: "request", url_pattern: "/request-mutate", match_mode: "literal", target, key, code, ...extra });

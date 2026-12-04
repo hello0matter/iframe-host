@@ -482,7 +482,11 @@ function parseReplaceRules(value) {
         throw new Error(`replace_rules[${i}]: invalid regex — ${e.message}`);
       }
     }
-    return { pattern: r.pattern, replacement: r.replacement, mode, comment: r.comment || "" };
+    const scope = r.scope || "all";
+    if (!["all", "html", "css", "js", "json"].includes(scope)) {
+      throw new Error(`replace_rules[${i}]: scope must be all, html, css, js or json`);
+    }
+    return { pattern: r.pattern, replacement: r.replacement, mode, scope, comment: r.comment || "" };
   });
 }
 
@@ -1174,8 +1178,9 @@ function ensureAuth(req, res, next) {
 
 // ── Content rewriting ────────────────────────────────────────────────────────
 
-function applyRules(text, rules) {
+function applyRules(text, rules, scope = "all") {
   for (const rule of rules) {
+    if (rule.scope && rule.scope !== "all" && rule.scope !== scope) continue;
     if (rule.mode === "regex") {
       try { text = text.replace(new RegExp(rule.pattern, "g"), rule.replacement); } catch {}
     } else {
@@ -1222,7 +1227,7 @@ function rewriteHtml(html, origin, prefix, rules, adminPath, siteId) {
   const eh = escapeRe(new URL(origin).host);
 
   // Apply replace_rules FIRST, before URL rewriting, so rules can match original full URLs
-  html = applyRules(html, rules);
+  html = applyRules(html, rules, "html");
   html = suppressForcedLandingPopups(html);
 
   // Remove existing base, inject ours so relative URLs resolve correctly
@@ -1278,7 +1283,7 @@ function rewriteHtml(html, origin, prefix, rules, adminPath, siteId) {
     try {
       let decoded = Buffer.from(b64, "base64").toString("utf8");
       // Apply replace_rules to the decoded URL
-      decoded = applyRules(decoded, rules);
+      decoded = applyRules(decoded, rules, "html");
       // Re-encode and return
       const newB64 = Buffer.from(decoded, "utf8").toString("base64");
       return `data-stealth="${newB64}"`;
@@ -1368,7 +1373,7 @@ function rewriteCss(css, origin, prefix, rules) {
   const originHost = new URL(origin).host;
 
   // Apply replace_rules FIRST before URL rewriting
-  css = applyRules(css, rules);
+  css = applyRules(css, rules, "css");
 
   // Route external (non-origin) @import url() through our /--ext-cdn/ handler.
   // Prevents render-blocking when the CDN is unreachable (e.g. Google Fonts in China).
@@ -1406,7 +1411,7 @@ function rewriteJs(js, origin, prefix, rules) {
   const originHostname = originUrl.hostname;
 
   // Apply custom replace_rules first
-  js = applyRules(js, rules);
+  js = applyRules(js, rules, "js");
 
   // Rewrite hardcoded domain checks in JS (common patterns)
   // 1. window.location.hostname === 'example.com'
@@ -1437,7 +1442,7 @@ function rewriteJs(js, origin, prefix, rules) {
 function rewriteJson(json, origin, prefix, rules) {
   function rewriteValue(value) {
     if (typeof value === "string") {
-      return applyRules(rewriteSingleUrl(value, origin, prefix), rules);
+      return applyRules(rewriteSingleUrl(value, origin, prefix), rules, "json");
     }
     if (Array.isArray(value)) return value.map(rewriteValue);
     if (value && typeof value === "object") {
@@ -1449,7 +1454,7 @@ function rewriteJson(json, origin, prefix, rules) {
   try {
     return JSON.stringify(rewriteValue(JSON.parse(json)));
   } catch {
-    return applyRules(json, rules);
+    return applyRules(json, rules, "json");
   }
 }
 
