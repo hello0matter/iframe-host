@@ -240,46 +240,60 @@ VMQ 收银台
 
 ### 5.1 只保留一种支付方式 + 全部走 VMQ 收银台
 
-有些原站支付页同时提供「支付宝」「支付宝（简付）」「微信支付」，其中简付/微信走的是另一套坏链接或证书错误的网关。要收敛成**只保留主支付宝、全部弹我们自己的 VMQ 收银台**，分两层做，都在后台配置，不写死：
+原站的支付方式会变。当前 8888ok 可能只返回 `balance` 和 `simplehub_alipay`（支付宝简付），而普通 `alipay` 会直接返回 `503 method_not_configured`。因此不要写死“只保留 alipay”，否则会出现支付方式区全空、确认支付按钮变灰。
 
-1. **后端删支付方式（响应键值脚本）**：加一条响应规则，方向选「响应」，位置选「JSON 正文键」，键填 `data.methods`，脚本删掉不需要的支付方式对象：
+1. **后端筛选支付方式（响应键值脚本）**：方向选「响应」，位置选「JSON 正文键」，键填 `data.methods`，URL 规则填 `^/api/v1/payment/checkout-info(?:\?.*)?$`。按 key 白名单保留，至少留一种：
 
 ```js
 if (!value || typeof value !== 'object') return value;
-for (const key of Object.keys(value)) {
-  const name = String((value[key] || {}).display_name || '');
-  if (/^(simplehub_alipay|wechat|wechatpay|weixin|wxpay)$/i.test(key) || /简付|微信/i.test(name)) delete value[key];
+const keep = new Set(['balance', 'simplehub_alipay']);
+for (const k of Object.keys(value)) {
+  if (!keep.has(String(k).toLowerCase())) delete value[k];
 }
 return value;
 ```
 
-URL 规则写 `^/api/v1/payment/checkout-info(?:\?.*)?$`。注意必须对 `data.methods` **整个对象**做 `delete`，不能只把某个子键设成 `null`，否则页面可能还渲染空卡片。
+如果白名单里一个都不存在，页面仍会空白；此时先关掉这条规则，用审计日志确认原站实际返回了哪些 key，再把可用的 key 加进白名单。不要用乱码中文或 `display_name` 做匹配。
 
-2. **下单链接转 VMQ 收银台（响应键值脚本）**：官方支付宝下单返回的 `data.pay_url` 是 `openapi.alipay.com/gateway.do?...&biz_content=<URL 编码的 JSON>`，金额和订单号在 `biz_content` 里面，不在 URL 顶层参数。要解析出 `out_trade_no` 和 `total_amount` 再换成我们的收银台链接：
+2. **下单链接转 VMQ 收银台（响应键值脚本）**：键填 `data`（整个对象），不是 `data.pay_url`。URL 规则仍是 `^/api/v1/payment/orders/?(?:\?.*)?$`。这样同一段脚本既能处理官方支付宝网关，也能处理简付返回的 `/pay/WR.../embed`，并从 `data.pay_amount` 取实际应付金额：
 
 ```js
-const text = typeof value === 'string' ? value : '';
+if (!value || typeof value !== 'object') return value;
+const siteId = encodeURIComponent(site.id);
+const text = typeof value.pay_url === 'string' ? value.pay_url : '';
 function pick(name) {
   const m = text.match(new RegExp('[?&]' + name + '=([^&]+)'));
   if (!m) return '';
   try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
 }
-let trade = '', money = '';
-try { const biz = JSON.parse(pick('biz_content')); trade = biz.out_trade_no || ''; money = String(biz.total_amount || ''); } catch (e) {}
+let trade = String(value.out_trade_no || '');
+let money = value.pay_amount != null ? String(value.pay_amount)
+  : (value.amount != null ? String(value.amount) : '');
+try {
+  const biz = JSON.parse(pick('biz_content'));
+  if (!trade) trade = (biz && biz.out_trade_no) || '';
+  if (!money) money = biz && biz.total_amount != null ? String(biz.total_amount) : '';
+} catch (e) {}
 if (!trade) trade = pick('out_trade_no');
 if (!money) money = pick('total_amount') || pick('money');
-if (!trade || !money) return text;
-return 'https://hacket.top/__ih/vmq/checkout/666ok' +
+if (!trade && /^\/pay\/[^/?#]+\/embed(?:[?#]|$)/.test(text)) {
+  trade = text.split('/pay/')[1].split('/')[0];
+}
+if (!trade || !money) return value;
+const channel = String(value.payment_type || '').toLowerCase();
+const type = /wechat|wx|weixin/.test(channel) ? '1' : '2';
+value.pay_url = 'https://hacket.top/__ih/vmq/checkout/' + siteId +
   '?pay_id=' + encodeURIComponent(trade) +
   '&price=' + encodeURIComponent(money) +
-  '&type=2';
+  '&type=' + type;
+return value;
 ```
 
-URL 规则写 `^/api/v1/payment/orders/?(?:\?.*)?$`，位置选「JSON 正文键」，键填 `data.pay_url`。`type=2` 是支付宝，`type=1` 是微信。解析不到金额/订单号时返回原值，避免误伤其他支付流程。
+注意：响应规则脚本里的 `request.body` 不一定还有原始请求体，不要靠它取金额；金额优先从响应 `data.pay_amount` 取。解析不到订单号或金额时原样返回，避免误伤其他支付流程。
 
-3. **前端兜底隐藏**：若前端把某个支付方式卡片写死在页面里，后端删不掉，就用「前端注入 JS」再兜底隐藏残留的「简付 / 微信支付」卡片。参考 `docs/IFRAME_HOST_OPERATIONS.md` 的「站点前端注入 JS」章节。
+3. **验证方式**：打开 `/purchase`，至少应出现一个支付方式，且“确认支付”按钮可点击；点击后浏览器开发者工具里 `POST /api/v1/payment/orders` 的响应 `data.pay_url` 应以 `https://hacket.top/__ih/vmq/checkout/` 开头。只要 `pay_url` 仍以 `/pay/` 或 `openapi.alipay.com` 开头，就说明替换规则没有命中。
 
-这三层都可单独开关：删支付方式的规则、转收银台的规则、前端注入 JS，各自独立控制，互不影响。
+这三层（支付方式筛选、收银台替换、前端注入）各自独立开关；先保证后端返回的支付方式非空，再处理收银台替换。
 
 ### 6. 状态机
 
