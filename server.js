@@ -20,6 +20,7 @@ const { createOriginRechargeService } = require('./origin-recharge-service');
 const { getJsonPath, setJsonPath, isWildcardPath, applyJsonPath } = require('./json-path');
 const { spawnSync } = require("child_process");
 const certIssue = require('./cert-issue');
+const { normalizeAiConfig, serializeAiConfig, publicAiSettings, createAiService } = require('./ai-service');
 
 const ROOT = __dirname;
 const GEOIP_CITY_DB = process.env.GEOIP_CITY_DB || "";
@@ -368,6 +369,7 @@ const UPSTREAM_FAILURE_BACKOFF_MS = 30 * 1000;
 const FALLBACK_CACHE_MAX_ENTRY_BYTES = 5 * 1024 * 1024;
 const FALLBACK_CACHE_MAX_TOTAL_BYTES = 48 * 1024 * 1024;
 const TOKENS = new Map();
+const aiService = createAiService();
 const unavailableUpstreams = new Map();
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -995,6 +997,7 @@ function normalizeConfig(raw) {
     port: parseInt(process.env.PORT || port, 10),
     sites,
     auditMaxBodyBytes: Math.max(1024, Math.min(Number(source.audit_max_body_bytes) || 1024 * 1024, 10 * 1024 * 1024)),
+    ai: normalizeAiConfig(source.ai),
   };
 }
 
@@ -1026,6 +1029,7 @@ function serializeConfig(c) {
     version: 2, port: c.port, bind_host: c.bindHost, admin_path: c.adminPath,
     admin_username: c.adminUsername, admin_password: c.adminPassword,
     audit_max_body_bytes: c.auditMaxBodyBytes,
+    ai: serializeAiConfig(c.ai),
     sites: c.sites.map(serializeSite),
   };
 }
@@ -1034,6 +1038,8 @@ function writeConfig(c) {
   const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(serializeConfig(c), null, 2) + "\n", "utf8");
   fs.renameSync(tmp, CONFIG_FILE);
+  // The config may hold an optional AI key. Keep it private on disk.
+  try { fs.chmodSync(CONFIG_FILE, 0o600); } catch {}
 }
 
 function persistLegacyConfigMigration() {
@@ -2344,6 +2350,7 @@ function main() {
 
   app.get(`${adminBase}/api/global-settings`, ensureAuth, (req, res) => res.json({ ok: true, settings: {
     admin_username: config.adminUsername, admin_path: config.adminPath, audit_max_body_bytes: config.auditMaxBodyBytes,
+    ai: publicAiSettings(config.ai),
   } }));
 
   app.put(`${adminBase}/api/global-settings`, ensureAuth, json, (req, res) => {
@@ -2353,10 +2360,38 @@ function main() {
       raw.admin_username = body.admin_username === undefined ? config.adminUsername : body.admin_username;
       raw.audit_max_body_bytes = body.audit_max_body_bytes === undefined ? config.auditMaxBodyBytes : body.audit_max_body_bytes;
       if (String(body.admin_password || "").trim()) raw.admin_password = body.admin_password;
+      if (body.ai && typeof body.ai === "object") {
+        const nextAi = { ...raw.ai, ...body.ai };
+        // A blank key means "keep the stored key"; clearing requires the explicit checkbox.
+        if (!String(body.ai.api_key || "").trim()) nextAi.api_key = raw.ai.api_key;
+        if (body.ai.clear_api_key === true) nextAi.api_key = "";
+        raw.ai = nextAi;
+      }
       const next = normalizeConfig(raw);
       writeConfig(next);
       config = next;
-      res.json({ ok: true, settings: { admin_username: config.adminUsername, admin_path: config.adminPath, audit_max_body_bytes: config.auditMaxBodyBytes } });
+      res.json({ ok: true, settings: {
+        admin_username: config.adminUsername, admin_path: config.adminPath, audit_max_body_bytes: config.auditMaxBodyBytes,
+        ai: publicAiSettings(config.ai),
+      } });
+    } catch (e) { res.status(400).json({ ok: false, message: e.message }); }
+  });
+
+  app.post(`${adminBase}/api/ai/test`, ensureAuth, json, async (req, res) => {
+    try { res.json({ ok: true, data: await aiService.test(config.ai) }); }
+    catch (e) { res.status(400).json({ ok: false, message: e.message }); }
+  });
+
+  app.post(`${adminBase}/api/sites/:siteId/ai/analyze`, ensureAuth, json, async (req, res) => {
+    const site = siteFromRequest(config, req, res);
+    if (!site) return;
+    try {
+      const body = req.body || {};
+      const rules = body.rules === undefined ? serializeResponseRules(site.responseRules) : parseResponseRules(body.rules);
+      const audit = auditStore.exportRows(site.id, { limit: 16, hide_static: body.hide_static !== false }).slice(0, 16);
+      if (!audit.length) throw new Error("ai.no_audit_records");
+      const result = await aiService.analyze({ ai: config.ai, site, rules, audit, parseRule: parseResponseRules });
+      res.json({ ok: true, data: { ...result, audit_rows: audit.length } });
     } catch (e) { res.status(400).json({ ok: false, message: e.message }); }
   });
 

@@ -162,5 +162,15 @@
         }
       ]
     }
-  ]
+  ],
+  "ai": {
+    "enabled": false,
+    "base_url": "https://api.1314mc.net/v1",
+    "model": "gpt-5.5",
+    "protocol": "chat_completions",
+    "api_key": "",
+    "api_key_env": "IH_AI_API_KEY",
+    "timeout_ms": 30000,
+    "max_tokens": 3000
+  }
 }

@@ -140,6 +140,7 @@ async function main() {
   fs.mkdirSync(tlsDir, { recursive: true });
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tlsKeyPath, "-out", tlsCertPath, "-subj", "/CN=127.0.0.1", "-days", "1"], { stdio: "ignore" });
   fs.copyFileSync(SERVER_SOURCE, path.join(tmp, "server.js"));
+  fs.copyFileSync(path.join(ROOT, 'ai-service.js'), path.join(tmp, 'ai-service.js'));
   fs.copyFileSync(path.join(ROOT, 'api-proxy.js'), path.join(tmp, 'api-proxy.js'));
   fs.copyFileSync(path.join(ROOT, 'json-path.js'), path.join(tmp, 'json-path.js'));
   for (const file of ['callback-service.js','callback-routes.js','callback-script-worker.js']) fs.copyFileSync(path.join(ROOT,file),path.join(tmp,file));
