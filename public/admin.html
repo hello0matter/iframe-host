@@ -2034,6 +2034,8 @@ function responseRuleCard(rule={},index=0){
   return card;
 }
 function renumberResponseRules(){$('responseRuleList').querySelectorAll('.rule-card').forEach((card,index)=>{card.querySelector('.rule-number').textContent=t('response.n',{n:index+1})})}
+function renderResponseRuleEditor(rules=[]){const list=$('responseRuleList');list.replaceChildren();if(!rules.length){const empty=document.createElement('p');empty.className='muted';empty.dataset.responseRuleEmpty='true';empty.textContent=t('response.empty');list.append(empty);return}rules.forEach((rule,index)=>list.append(responseRuleCard(rule,index)))}
+function addResponseRule(rule={}){const list=$('responseRuleList');list.querySelector('[data-response-rule-empty]')?.remove();list.append(responseRuleCard(rule,list.querySelectorAll('.rule-card').length));renumberResponseRules()}
 function addPaymentPopupRule(){addResponseRule({enabled:true,direction:'response',url_pattern:'^/api/v1/payment/orders/?(?:\\?.*)?$',match_mode:'regex',target:'json',key:'data.pay_url',code:'const target = "https://example.com/replace-with-your-payment-url";\nif (typeof value !== "string" || !value) return value;\nreturn target;',timeout_ms:1000});status('siteSaveStatus',t('response.paymentPopupAdded'))}
 function addVmqCheckoutRule(){addResponseRule({enabled:true,direction:'response',url_pattern:'^/api/v1/payment/orders/?(?:\\?.*)?$',match_mode:'regex',target:'json',key:'data.pay_url',code:`const text = typeof value === "string" ? value : "";
 function pick(name){const m = text.match(new RegExp("[?&]" + name + "=([^&]+)"));if(!m)return "";try{return decodeURIComponent(m[1]);}catch(e){return m[1];}}

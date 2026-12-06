@@ -359,6 +359,32 @@ async function main() {
   assert.ok(elements.get('captchaDiagnosticEvents').textContent.includes('调试日志已关闭'));
   assert.ok(html.includes('id="siteDebugEnabled"'));
   assert.ok(html.includes('id="siteValueRulesEnabled"'));
+  // Opening an existing site must render the linked rule cards, not throw on a missing helper.
+  assert.ok(source.includes('function renderResponseRuleEditor'));
+  assert.ok(source.includes('function addResponseRule('));
+  for (const id of ['ruleList', 'responseRuleList']) { const list = elements.get(id) || element(id); list.replaceChildren = () => {}; list.append = () => {}; elements.set(id, list); }
+  const siteModal = elements.get('siteModal') || element('siteModal');
+  siteModal.classList.contains = () => false;
+  siteModal.classList.toggle = () => {};
+  elements.set('siteModal', siteModal);
+  evaluate("state.sites = [{ id: 'demo', name: 'Demo', target_url: 'https://example.com', proxy_hosts: [], replace_rules: [], response_rules: [{ enabled: true, direction: 'response', url_pattern: '^/x', match_mode: 'literal', target: 'json', key: 'data.pay_url', code: 'return value;', timeout_ms: 1000 }] }]");
+  const originalCreate = context.document.createElement;
+  context.document.createElement = (tag) => {
+    const el = originalCreate(tag);
+    el.dataset = {};
+    const fields = {};
+    el.querySelector = (selector) => {
+      const match = String(selector).match(/data-response-(enabled|pattern|mode|direction|target|key|timeout|code|template)/);
+      if (match) return { value: '', options: [], innerHTML: '', placeholder: '', textContent: '', dispatchEvent() {} };
+      if (selector === '[data-response-key-label]' || selector === '[data-response-key-hint]' || selector === '[data-response-code-hint]') return {};
+      return { value: '', textContent: '', placeholder: '' };
+    };
+    el.querySelectorAll = () => [];
+    el.append = () => {};
+    return el;
+  };
+  assert.doesNotThrow(() => evaluate("openSite('demo')"));
+  context.document.createElement = originalCreate;
   console.log('PASS: admin guide entries, bilingual errors, field validation, saved verification state and diagnostics.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
