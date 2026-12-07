@@ -114,6 +114,30 @@ const evaluate = code => vm.runInContext(code, context);
 }
 
 async function main() {
+  const visibility = new Map();
+  for (const id of ['sitePaymentCaptureOptions', 'sitePaymentRechargeFixedField', 'sitePaymentRechargeMultiplierField']) {
+    const node = context.document.getElementById(id);
+    node.classList.toggle = (name, hidden) => { if (name === 'hidden') visibility.set(id, hidden); };
+  }
+  evaluate("$('sitePaymentEnabled').value='true';$('sitePaymentCapture').value='true';$('sitePaymentAdapter').value='vmq';$('sitePaymentRechargeAmountMode').value='fixed';$('sitePaymentRechargeMultiplier').value='0.8';refreshPaymentVisibility()");
+  assert.equal(visibility.get('sitePaymentCaptureOptions'), false);
+  assert.equal(visibility.get('sitePaymentRechargeFixedField'), false);
+  assert.equal(visibility.get('sitePaymentRechargeMultiplierField'), true);
+  assert.equal(evaluate("$('sitePaymentAdapterHint').textContent"), evaluate("t('payment.adapterHintVmq')"));
+  evaluate("$('sitePaymentCapture').value='false';$('sitePaymentRechargeAmountMode').value='settled';refreshPaymentVisibility()");
+  assert.equal(visibility.get('sitePaymentCaptureOptions'), true);
+  assert.equal(visibility.get('sitePaymentRechargeFixedField'), true);
+  assert.equal(visibility.get('sitePaymentRechargeMultiplierField'), false);
+  assert.equal(evaluate("$('sitePaymentRechargeMultiplier').value"), '0.8');
+  const draft = evaluate("(() => { const original = addResponseRule; let draft; try { addResponseRule = rule => { draft = rule; }; addVmqCheckoutRule(); return draft; } finally { addResponseRule = original; } })()");
+  assert.equal(draft.enabled, false);
+  assert.equal(draft.key, 'data');
+  const sample = { out_trade_no: 'demo-1', pay_amount: '2.02', payment_type: 'simplehub_alipay', pay_url: '/pay/demo/embed' };
+  const sandbox = { value: sample, site: { id: 'demo' } };
+  assert.equal(vm.runInNewContext(`(function(){${draft.code}})()`, sandbox), undefined);
+  const example = draft.code.replace('const checkoutOrigin = "";', 'const checkoutOrigin = "https://checkout.example.test";');
+  assert.equal(vm.runInNewContext(`(function(){${example}})()`, sandbox).pay_url, 'https://checkout.example.test/__ih/vmq/checkout/demo?pay_id=demo-1&price=2.02&type=2');
+  assert.equal(vm.runInNewContext(`(function(){${example}})()`, { ...sandbox, value: { ...sample, payment_type: 'balance' } }), undefined);
   assert.equal(evaluate("Object.keys(I18N.en).sort().join()"), evaluate("Object.keys(I18N.zh).sort().join()"));
   assert.ok(evaluate("localizeError('site id: 1-64 chars [A-Za-z0-9_-]')").includes('站点 ID'));
   assert.ok(evaluate("localizeError('invalid credentials')").includes('用户名或密码'));

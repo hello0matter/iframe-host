@@ -33,6 +33,7 @@
 #siteModal .modal-head .status:empty{display:none}
 @media(max-width:760px){#siteModal .modal-head{flex-direction:column;align-items:stretch}#siteModal .modal-head .actions{justify-content:flex-start}}
 @media(max-width:600px){.modal-panel{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);margin-bottom:20px}}
+#sitePaymentCaptureOptions .row>.field,#sitePaymentRechargeAdvanced .row>.field{align-content:start;min-width:0}
 </style>
 </head>
 <body>
@@ -113,6 +114,9 @@
 <label class="field">Response adapter<select id="sitePaymentAdapter"><option value="generic">Generic JSON</option><option value="xp_pay">XPAY / cashier</option><option value="vmq">VMQ</option></select></label>
 <label class="field">Browser response capture<select id="sitePaymentCapture"><option value="false">Off</option><option value="true">On</option></select></label>
 </div>
+<p class="hint" id="sitePaymentAdapterHint"></p>
+<div class="actions"><button type="button" class="secondary" id="sitePaymentAiJump">Find AI payment diagnosis</button></div>
+<div id="sitePaymentCaptureOptions" class="grid">
 <div class="row">
 <label class="field">Capture URL pattern<input id="sitePaymentPattern" placeholder="^/api/v1/payment/orders(?:[?#]|$)"><span class="hint">Matches the upstream path without the proxy prefix. The hook only reads JSON responses.</span></label>
 <label class="field">Match mode<select id="sitePaymentMatchMode"><option value="regex">Regular expression</option><option value="literal">Literal text</option></select></label>
@@ -132,9 +136,10 @@
 <div class="row">
 <label class="field">Require user approval<select id="sitePaymentApproval"><option value="true">Yes — wait for an administrator</option><option value="false">No — create and queue</option></select></label>
 <label class="field">Dispatch automatically<select id="sitePaymentAutoDispatch"><option value="false">No</option><option value="true">Yes — queue for the phone agent</option></select></label>
-<label class="field">Phone agent device ID<input id="sitePaymentDeviceId" placeholder="phone-1"></label>
+</div>
 </div>
 <div class="row">
+<label class="field">Phone agent device ID<input id="sitePaymentDeviceId" placeholder="phone-1"></label>
 <label class="field">Device token environment variable<input id="sitePaymentDeviceTokenEnv" value="IH_DEVICE_AGENT_TOKEN"><span class="hint">Enter the variable name only. Set the real token on the server.</span></label>
 </div>
 <div class="row">
@@ -151,6 +156,7 @@
 <summary><h3>Original-site recharge after VMQ settlement</h3><span class="hint">Pay the original site only after our VMQ money arrives</span></summary>
 <div class="section-body">
 <p class="hint">When a signed VMQ settlement arrives, the server creates an original-site order, resolves its cashier QR, and sends that QR to the phone agent. The VMQ checkout itself is never sent to the phone.</p>
+<p class="hint">These amount settings apply only to the original-site order after settlement. They do not change the customer's displayed total, VMQ amount due, or upstream fees.</p>
 <div class="row">
 <label class="field">Enable original-site recharge<select id="sitePaymentRechargeEnabled"><option value="false">Off</option><option value="true">On</option></select></label>
 <label class="field">Original order API URL<input id="sitePaymentRechargeUrl" placeholder="https://origin.example.com/api/v1/payment/orders"></label>
@@ -158,8 +164,8 @@
 </div>
 <div class="row">
 <label class="field">Amount source<select id="sitePaymentRechargeAmountMode"><option value="settled">Use the VMQ settled amount</option><option value="fixed">Use a fixed amount</option></select></label>
-<label class="field">Fixed amount<input id="sitePaymentRechargeFixed" placeholder="1.00"><span class="hint">Used only when the amount source is fixed.</span></label>
-<label class="field">Amount multiplier<input id="sitePaymentRechargeMultiplier" type="number" min="0.01" max="100" step="0.01" value="1"><span class="hint">Applied to the VMQ settled amount. Keep 1 for the same amount.</span></label>
+<label class="field" id="sitePaymentRechargeFixedField">Fixed amount<input id="sitePaymentRechargeFixed" placeholder="1.00"><span class="hint">Used only when the amount source is fixed.</span></label>
+<label class="field" id="sitePaymentRechargeMultiplierField">Amount multiplier<input id="sitePaymentRechargeMultiplier" type="number" min="0.01" max="100" step="0.01" value="1"><span class="hint">Applied to the VMQ settled amount. Keep 1 for the same amount.</span></label>
 <label class="field">Minimum recharge amount<input id="sitePaymentRechargeMin" placeholder="1.00"><span class="hint">Reject an original-site order below this amount. Leave blank for no minimum.</span></label>
 </div>
 <div class="row">
@@ -255,6 +261,13 @@ const $=id=>document.getElementById(id); const esc=s=>String(s??'').replace(/&/g
 /* ── i18n ─────────────────────────────────────────────────────────────── */
 const I18N = {
 en: {
+"payment.adapterHintGeneric":"Generic JSON reads the captured response using your field mapping.",
+"payment.adapterHintXp":"XPAY reads an XPAY-style cashier response. It does not open or select the customer checkout.",
+"payment.adapterHintVmq":"VMQ here reads a VMQ-format response. To open VMQ for the customer, the checkout link must point to the VMQ entry separately.",
+"payment.adapterHintOff":"Browser capture is inactive. This does not disable a separately configured VMQ checkout or signed settlement callback.",
+"payment.aiJump":"Find AI payment diagnosis",
+"payment.vmqDraft":"Added a disabled draft. Fill checkoutOrigin with your public HTTPS checkout domain and verify the response fields before enabling it.",
+"payment.amountScope":"These amount settings apply only to the original-site order after settlement. They do not change the customer's displayed total, VMQ amount due, or upstream fees.",
 "title":"Proxy Administration",
 "lang.button":"中文",
 "login.eyebrow":"Control","login.title":"Access settings","login.username":"Username","login.password":"Password","login.signin":"Sign in",
@@ -469,6 +482,13 @@ en: {
 "payment.rechargeFastFailDelayHint":"When the phone reports a failure but the origin order is still live and unpaid, re-dispatch the SAME order after this delay instead of waiting for it to expire and paying for a new one.",
 },
 zh: {
+"payment.adapterHintGeneric":"通用 JSON 按下方字段映射读取捕获到的响应。",
+"payment.adapterHintXp":"XPAY 用于读取 XPAY 风格的收银台响应，不决定顾客打开哪个收银台。",
+"payment.adapterHintVmq":"这里选 VMQ 只表示按 VMQ 格式读取响应。要让顾客打开 VMQ，支付跳转链接还要单独指向 VMQ 入口。",
+"payment.adapterHintOff":"浏览器捕获未运行；这不影响单独配置的 VMQ 收银台或签名到账回调。",
+"payment.aiJump":"定位到 AI 支付诊断",
+"payment.vmqDraft":"已添加关闭状态的草稿。请填写 checkoutOrigin（你自己的公开 HTTPS 收银台域名），核对响应字段后再开启。",
+"payment.amountScope":"这里只决定到账后给原站下单的金额，不改变顾客页面显示的金额、VMQ 应付金额或原站手续费。",
 "title":"代理管理后台",
 "lang.button":"English",
 "login.eyebrow":"控制台","login.title":"访问设置","login.username":"用户名","login.password":"密码","login.signin":"登录",
@@ -1011,6 +1031,7 @@ function applyLanguage() {
   document.title = t('title');
   renderStaticText();
   renderPlaceholders();
+  refreshPaymentVisibility();
   $('helpContents').setAttribute('aria-label', t('help.topics'));
   if ($('globalLanguage')) $('globalLanguage').value = LANG;
   if (!$('helpView').classList.contains('hidden')) renderHelp();
@@ -1342,6 +1363,7 @@ function loadPaymentForm(config = {}) {
   $('sitePaymentRechargeAutoPayOkX').value = recharge.auto_pay_ok_x === '' || recharge.auto_pay_ok_x == null ? '' : recharge.auto_pay_ok_x;
   $('sitePaymentRechargeAutoPayOkY').value = recharge.auto_pay_ok_y === '' || recharge.auto_pay_ok_y == null ? '' : recharge.auto_pay_ok_y;
   $('sitePaymentRechargeAutoPayOkText').value = recharge.auto_pay_ok_text || 'OK';
+  refreshPaymentVisibility();
   status('sitePaymentRechargeStatus', '');
   const rechargeBox = $('sitePaymentRechargeLast');
   rechargeBox.textContent = '';
@@ -1350,6 +1372,15 @@ function loadPaymentForm(config = {}) {
   const box = $('sitePaymentLast');
   box.textContent = '';
   box.classList.add('hidden');
+}
+function refreshPaymentVisibility() {
+  const capture = $('sitePaymentEnabled').value === 'true' && $('sitePaymentCapture').value === 'true';
+  $('sitePaymentCaptureOptions').classList.toggle('hidden', !capture);
+  const adapter = $('sitePaymentAdapter').value;
+  $('sitePaymentAdapterHint').textContent = t(!capture ? 'payment.adapterHintOff' : adapter === 'vmq' ? 'payment.adapterHintVmq' : adapter === 'xp_pay' ? 'payment.adapterHintXp' : 'payment.adapterHintGeneric');
+  const fixed = $('sitePaymentRechargeAmountMode').value === 'fixed';
+  $('sitePaymentRechargeFixedField').classList.toggle('hidden', !fixed);
+  $('sitePaymentRechargeMultiplierField').classList.toggle('hidden', fixed);
 }
 function applyPaymentAdapterDefaults() {
   const adapter = $('sitePaymentAdapter').value;
@@ -1360,6 +1391,7 @@ function applyPaymentAdapterDefaults() {
     const current = $(id).value.trim();
     if (!current || known.has(current)) $(id).value = defaults[key] || '';
   }
+  refreshPaymentVisibility();
 }
 function collectPaymentForm() {
   const pattern = $('sitePaymentPattern').value.trim();
@@ -2037,12 +2069,14 @@ function renumberResponseRules(){$('responseRuleList').querySelectorAll('.rule-c
 function renderResponseRuleEditor(rules=[]){const list=$('responseRuleList');list.replaceChildren();if(!rules.length){const empty=document.createElement('p');empty.className='muted';empty.dataset.responseRuleEmpty='true';empty.textContent=t('response.empty');list.append(empty);return}rules.forEach((rule,index)=>list.append(responseRuleCard(rule,index)))}
 function addResponseRule(rule={}){const list=$('responseRuleList');list.querySelector('[data-response-rule-empty]')?.remove();list.append(responseRuleCard(rule,list.querySelectorAll('.rule-card').length));renumberResponseRules()}
 function addPaymentPopupRule(){addResponseRule({enabled:true,direction:'response',url_pattern:'^/api/v1/payment/orders/?(?:\\?.*)?$',match_mode:'regex',target:'json',key:'data.pay_url',code:'const target = "https://example.com/replace-with-your-payment-url";\nif (typeof value !== "string" || !value) return value;\nreturn target;',timeout_ms:1000});status('siteSaveStatus',t('response.paymentPopupAdded'))}
-function addVmqCheckoutRule(){addResponseRule({enabled:true,direction:'response',url_pattern:'^/api/v1/payment/orders/?(?:\\?.*)?$',match_mode:'regex',target:'json',key:'data.pay_url',code:`const text = typeof value === "string" ? value : "";
-function pick(name){const m = text.match(new RegExp("[?&]" + name + "=([^&]+)"));if(!m)return "";try{return decodeURIComponent(m[1]);}catch(e){return m[1];}}
-const money = pick("money");const trade = pick("out_trade_no");if(!money || !trade)return text;
-const body = typeof request.body === "string" ? request.body : "";
-const type = /"payment_type" *: *"wechat"/i.test(body) ? "1" : "2";
-return location.origin + "/__ih/vmq/checkout/" + encodeURIComponent(site.id) + "?pay_id=" + encodeURIComponent(trade) + "&price=" + encodeURIComponent(money) + "&type=" + type;`,timeout_ms:1000});status('siteSaveStatus',t('response.vmqCheckoutAdded'))}
+function addVmqCheckoutRule(){addResponseRule({enabled:false,direction:'response',url_pattern:'^/api/v1/payment/orders/?(?:\\?.*)?$',match_mode:'regex',target:'json',key:'data',code:`const checkoutOrigin = "";
+if (!/^https:\\/\\/[^/?#@\\s]+$/.test(checkoutOrigin) || !value || typeof value !== "object" || typeof value.pay_url !== "string" || !value.pay_url) return undefined;
+const trade = String(value.out_trade_no || "");
+const money = String(value.pay_amount ?? "");
+const channel = String(value.payment_type || "").toLowerCase();
+const type = /alipay/.test(channel) ? "2" : /wechat|weixin|wxpay/.test(channel) ? "1" : "";
+if (!trade || !/^\\d+(?:\\.\\d{1,2})?$/.test(money) || Number(money) <= 0 || !type) return undefined;
+return { ...value, pay_url: checkoutOrigin + "/__ih/vmq/checkout/" + encodeURIComponent(site.id) + "?pay_id=" + encodeURIComponent(trade) + "&price=" + encodeURIComponent(money) + "&type=" + type };`,timeout_ms:1000});status('siteSaveStatus',t('payment.vmqDraft'))}
 function collectResponseRules(){return [...$('responseRuleList').querySelectorAll('.rule-card')].map((card,index)=>{const enabled=card.querySelector('[data-response-enabled]').value==='true';const url_pattern=card.querySelector('[data-response-pattern]').value.trim();const match_mode=card.querySelector('[data-response-mode]').value;const direction=card.querySelector('[data-response-direction]').value;const target=card.querySelector('[data-response-target]').value;const key=card.querySelector('[data-response-key]').value.trim();const code=card.querySelector('[data-response-code]').value;const timeout_ms=Number(card.querySelector('[data-response-timeout]').value)||1000;if(enabled&&!url_pattern)throw new Error(t('response.required',{n:index+1}));if(enabled&&!key)throw new Error(t('response.keyRequired',{n:index+1}));if(enabled&&!code.trim())throw new Error(t('response.codeRequired',{n:index+1}));if(enabled&&match_mode==='regex'){try{new RegExp(url_pattern)}catch(e){throw new Error(t('response.invalidRegex',{n:index+1,error:e.message}))}}if(enabled&&target==='text'){try{new RegExp(key)}catch(e){throw new Error(t('response.invalidTextRegex',{n:index+1,error:e.message}))}}return {enabled,direction,url_pattern,match_mode,target,key,code,timeout_ms}})}
 function openSite(id=''){clearSiteValidation();state.editingSiteId=id;const site=state.sites.find(s=>s.id===id)||{id:'',name:'',target_url:'',proxy_prefix:'',proxy_hosts:[],enabled:true,audit_probe:{enabled:false},rewrite_request_headers:true,oauth_bypass_paths:[],replace_rules:[]};$('siteModalTitle').textContent=id?t('site.editTitle'):t('site.addTitle');$('siteId').value=site.id;$('siteId').disabled=!!id;$('siteName').value=site.name;$('siteTargetUrl').value=site.target_url;$('siteHosts').value=(site.proxy_hosts||[]).join('\n');const legacyPrefix=(site.proxy_prefix===''||site.proxy_prefix==null)?'':site.proxy_prefix;$('sitePrefix').value=legacyPrefix;$('siteLegacyValue').textContent=legacyPrefix;$('siteLegacyNote').hidden=!legacyPrefix;$('siteClearLegacyPrefix').onclick=()=>{$('sitePrefix').value='';$('siteLegacyNote').hidden=true};$('siteEnabled').value=String(site.enabled!==false);$('siteAudit').value=String(site.audit_probe?.enabled===true);$('siteDebugEnabled').value=String(site.debug_enabled===true);$('siteValueRulesEnabled').value=String(site.value_rules_enabled!==false);$('siteRewriteHeaders').value=String(site.rewrite_request_headers!==false);$('siteOauth').value=(site.oauth_bypass_paths||[]).join('\n');loadCallbackForm(site.external_callback||{});loadApiProxyForm(site.api_proxy||{});loadCaptchaForm(site.captcha||{});loadMonitorForm(site.monitor||{});loadPaymentForm(site.payment||{});const intercept=site.intercept||{};$('siteInterceptEnabled').value=String(intercept.enabled===true);$('siteInterceptPattern').value=intercept.url_pattern||'';$('siteInterceptMode').value=intercept.match_mode==='literal'?'literal':'regex';$('siteInterceptStatus').value=intercept.status||200;$('siteInterceptContentType').value=intercept.content_type||'application/json; charset=utf-8';$('siteInterceptTimeout').value=intercept.timeout_ms||1000;$('siteInterceptCode').value=intercept.code||'';$('siteInjectJs').value=site.inject_js||'';renderRuleEditor(site.replace_rules||[]);renderResponseRuleEditor(site.response_rules||[]);status('siteSaveStatus','');showModal('siteModal',true)}
 async function saveSite(){try{validateSiteForm();const payload={id:$('siteId').value.trim(),name:$('siteName').value.trim(),target_url:$('siteTargetUrl').value.trim(),proxy_prefix:(()=>{const p=$('sitePrefix').value.trim(); return (!p||p==='/')?'':p;})(),proxy_hosts:$('siteHosts').value.split(/[\s,]+/).map(v=>v.trim()).filter(Boolean),enabled:$('siteEnabled').value==='true',debug_enabled:$('siteDebugEnabled').value==='true',value_rules_enabled:$('siteValueRulesEnabled').value!=='false',audit_probe:{enabled:$('siteAudit').value==='true'},rewrite_request_headers:$('siteRewriteHeaders').value==='true',oauth_bypass_paths:$('siteOauth').value.split('\n').map(v=>v.trim()).filter(Boolean),replace_rules:collectRules(),response_rules:collectResponseRules(),external_callback:collectCallbackForm(),api_proxy:collectApiProxyForm(),captcha:collectCaptchaForm(),monitor:collectMonitorForm(),payment:collectPaymentForm(),intercept:{enabled:$('siteInterceptEnabled').value==='true',url_pattern:$('siteInterceptPattern').value.trim(),match_mode:$('siteInterceptMode').value,status:Number($('siteInterceptStatus').value)||200,content_type:$('siteInterceptContentType').value.trim(),timeout_ms:Number($('siteInterceptTimeout').value)||1000,code:$('siteInterceptCode').value},inject_js:$('siteInjectJs').value};if(state.editingSiteId)await api('/api/sites/'+encodeURIComponent(state.editingSiteId),{method:'PUT',body:JSON.stringify(payload)});else await api('/api/sites',{method:'POST',body:JSON.stringify(payload)});await loadSites();showModal('siteModal',false)}catch(e){status('siteSaveStatus',e.message,true)}}
@@ -2099,6 +2133,15 @@ async function deleteAudit(id){const site=selected();if(!confirm(t('confirm.dele
 async function clearAudit(){const site=selected();const expected='CLEAR '+site.id;if(prompt(t('confirm.clearAudit',{name:site.name,expected}))!==expected)return;try{const result=await api(`/api/sites/${encodeURIComponent(site.id)}/audit-logs`,{method:'DELETE',body:JSON.stringify({confirm:expected})});status('auditStatus',t('audit.removed',{n:result.removed}));loadAudit()}catch(e){status('auditStatus',e.message,true)}}
 async function login(){try{status('loginStatus','');const data=await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value.trim(),password:$('password').value})});sessionStorage.setItem(TOKEN_KEY,data.token);$('password').value='';$('loginCard').classList.add('hidden');$('app').classList.remove('hidden');await loadSites()}catch(e){status('loginStatus',e.message,true)}}
 $('loginButton').onclick=login;$('password').onkeydown=e=>{if(e.key==='Enter')login()};$('logoutButton').onclick=()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()};$('addSiteButton').onclick=()=>openSite();$('addRuleButton').onclick=()=>addRule();$('siteSave').onclick=saveSite;$('siteCertButton').onclick=issueSiteCertificate;$('captchaStatusButton').onclick=checkCaptchaStatus;$('siteMonitorCheck').onclick=checkMonitorNow;$('siteMonitorTest').onclick=testMonitorNotify;$('sitePaymentRefresh').onclick=loadPaymentRecent;$('sitePaymentPairing').onclick=generatePaymentPairing;$('sitePaymentTestSend').onclick=sendPaymentTest;$('sitePaymentRechargeTest').onclick=testOriginRecharge;$('sitePaymentRechargeRefresh').onclick=loadRechargeRecent;$('sitePaymentRechargeRecoverNow').onclick=recoverOriginRechargeNow;$('sitePaymentRechargeRetry').onclick=()=>retryOriginRecharge(false);$('sitePaymentRechargeRetryFresh').onclick=()=>retryOriginRecharge(true);$('ordersRefresh').onclick=()=>loadOrders();$('ordersSite').onchange=()=>loadOrders();$('ordersSearch').oninput=renderOrders;$('ordersState').onchange=renderOrders;$('ordersOriginState').onchange=renderOrders;$('ordersOnlyErrors').onchange=renderOrders;$('ordersLimit').onchange=()=>loadOrders();$('ordersVerifyAll').onclick=verifyAllOrders;$('ordersRetryAll').onclick=retryAllOrders;$('ordersAutoRefresh').onchange=e=>setOrdersAutoRefresh(e.target.checked);$('ordersExport').onclick=exportOrders;$('sitePaymentAdapter').onchange=applyPaymentAdapterDefaults;$('globalButton').onclick=loadGlobal;$('globalSave').onclick=saveGlobal;$('analyticsRefresh').onclick=loadAnalytics;$('analyticsExport').onclick=exportVisitors;$('auditRefresh').onclick=loadAudit;$('auditFilter').onclick=loadAudit;$('auditExport').onclick=exportAudit;$('auditTypeFilter').onchange=loadAudit;$('auditHideStatic').onchange=loadAudit;$('auditClear').onclick=clearAudit;$('analyticsSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAnalytics()};$('auditSite').onchange=e=>{state.selectedSiteId=e.target.value;loadAudit()};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>showModal(b.dataset.close,false));$('helpBack').onclick=()=>{switchTab('sites');if(guideReturnModal){showModal(guideReturnModal,true);guideReturnModal=''}};document.querySelectorAll('[data-guide]').forEach(button=>button.onclick=()=>{guideReturnModal=button.dataset.guide;showModal(guideReturnModal,false);switchTab('help')});$('addResponseRuleButton').onclick=()=>addResponseRule();$('addPaymentPopupRuleButton').onclick=addPaymentPopupRule;$('addVmqCheckoutRuleButton').onclick=addVmqCheckoutRule;$('aiAnalyzeButton').onclick=analyzeSiteWithAi;$('globalAiTest').onclick=testGlobalAi;$('globalLanguage').onchange=e=>{LANG=e.target.value==='zh'?'zh':'en';localStorage.setItem('proxyAdminLang',LANG);applyLanguage()};applyLanguage();if(token()){ $('loginCard').classList.add('hidden');$('app').classList.remove('hidden');loadSites().catch(()=>{sessionStorage.removeItem(TOKEN_KEY);location.reload()})}
+</script>
+<script>
+for (const id of ['sitePaymentEnabled', 'sitePaymentCapture', 'sitePaymentRechargeAmountMode']) {
+  $(id).onchange = refreshPaymentVisibility;
+}
+$('sitePaymentAiJump').onclick = () => {
+  $('aiAnalyzeButton').focus({ preventScroll: true });
+  $('aiAnalyzeButton').scrollIntoView({ block: 'center' });
+};
 </script>
 <script src="/__ih/callback/admin.js"></script>
 </body></html>
