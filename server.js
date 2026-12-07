@@ -2057,10 +2057,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       cacheFallback(body);
       finishAudit(body, representation);
     });
-    if (responseContentType.toLowerCase().includes("javascript") && (rules.length > 0 || prefix || responseBodyRules.length)) return bufferAndRewrite(proxyRes, res, outHeaders, text => applyBodyRules(rewriteJs(text, origin, prefix, rules)), (body, representation) => {
-      cacheFallback(body);
-      finishAudit(body, representation);
-    });
+    if (responseContentType.toLowerCase().includes("javascript") && (rules.length > 0 || prefix || responseBodyRules.length)) {
+      if (responseBodyRules.length) outHeaders["cache-control"] = "no-store";
+      return bufferAndRewrite(proxyRes, res, outHeaders, text => applyBodyRules(rewriteJs(text, origin, prefix, rules)), (body, representation) => {
+        cacheFallback(body);
+        finishAudit(body, representation);
+      });
+    }
     if (responseContentType.toLowerCase().includes("application/json") && (rules.length > 0 || prefix || requestCapture || responseBodyRules.length)) {
       return bufferAndRewrite(proxyRes, res, outHeaders, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), (body, representation) => {
         cacheFallback(body);

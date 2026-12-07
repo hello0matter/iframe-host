@@ -255,6 +255,9 @@ async function main() {
     if (request.url === "/scope-mutate.js") {
       return { contentType: "application/javascript", body: "const jsMarker = 'js-marker'; // all-marker" };
     }
+    if (request.url === "/assets/PaymentView-test.js") {
+      return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'function mn(d){try{const z=new URL(d);return z.protocol==="https:"&&z.hostname==="qr.alipay.com"&&!z.search&&!z.hash}catch{return false}}' };
+    }
     if (request.url === "/scope-mutate.json") {
       return { contentType: "application/json", body: JSON.stringify({ value: "json-marker", all: "all-marker" }) };
     }
@@ -504,6 +507,23 @@ async function main() {
   assert.ok(formMutated.text.includes("n=1"), formMutated.text);
   const unaffectedPage = await request(`http://127.0.0.1:${proxyPort}/one/page.html`);
   assert.ok(unaffectedPage.text.includes("One"), "response rules must only affect matching URLs");
+  const qrCompatRule = {
+    enabled: true, direction: "response",
+    url_pattern: "^/assets/.*PaymentView.*\\.js(?:[?#]|$)",
+    match_mode: "regex", target: "text",
+    key: 'return [A-Za-z_$][\\w$]*\\.protocol==="https:"&&[A-Za-z_$][\\w$]*\\.hostname==="qr\\.alipay\\.com"&&![A-Za-z_$][\\w$]*\\.search&&![A-Za-z_$][\\w$]*\\.hash',
+    code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(e){return false}})(arguments[0])';`,
+    timeout_ms: 1000,
+  };
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule] }) });
+  const patchedJs = await request(`http://127.0.0.1:${proxyPort}/one/assets/PaymentView-test.js`);
+  assert.strictEqual(patchedJs.response.status, 200, patchedJs.text);
+  assert.ok(patchedJs.text.includes('/__ih/vmq/checkout/'), patchedJs.text);
+  assert.strictEqual(patchedJs.response.headers.get('cache-control'), 'no-store');
+  const compatCheck = new Function(`${patchedJs.text}; return mn;`)();
+  assert.strictEqual(compatCheck('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
+  assert.strictEqual(compatCheck('https://qr.alipay.com/abc'), false);
+  assert.strictEqual(compatCheck('http://hacket.top/__ih/vmq/checkout/666ok'), false);
 
   // A rule may be limited to one response type. Old rules without scope keep
   // applying everywhere, and every request keeps its own filter context.

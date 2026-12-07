@@ -305,6 +305,37 @@ return value;
 
 如果原站响应同时返回 `data.pay_url` 和 `data.qr_code`，需填写两个字段：付款链接填 `data.pay_url`，二维码内容填 `data.qr_code`。服务器会一起替换它们；二维码字段使用站点公开的 VMQ 入口，避免页面继续从原站的 `qr_code` 绘制付款码。 付款入口票据有效 30 分钟；过期后会显示中英文说明页，顾客应回到原站重新发起充值，而不是扫描旧二维码。 如果原站付款页下单后还会单独请求取码接口（例如 `/api/v1/payment/orders/17143/simplehub-qr`），只改下单响应不够；在「单独取码接口的路径规则」填入该路径正则（例如 `^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)`），取码响应里的二维码字段也会改指向同一笔 VMQ 收银单。
 
+### 5.2 原站前端只认 qr.alipay.com 怎么办
+
+有些原站付款页拿到二维码后不会直接画，而是先在 JavaScript 里做硬校验，例如：
+
+```js
+function isAlipayQr(value) {
+  const url = new URL(value);
+  return url.protocol === "https:"
+    && url.hostname === "qr.alipay.com"
+    && !url.search
+    && !url.hash;
+}
+```
+
+这时后端即使已经把 `qr_code` 换成 VMQ 收银台链接，页面仍会显示“二维码加载失败”或一直重试。后台的“添加原站二维码校验兼容规则”按钮会追加一条**响应文本规则**，只把这段硬校验改成：
+
+```text
+接受 https 协议，且路径以 /__ih/vmq/checkout/ 开头的链接
+```
+
+原站的 `https://qr.alipay.com/...`、HTTP 链接和其他路径仍然会被拒绝，不会放宽成任意 URL。
+
+操作步骤：
+
+1. 打开站点配置，在响应规则区域点击“添加原站二维码校验兼容规则”。
+2. 保存站点。规则会出现在规则列表里，和其他响应规则一样可以随时关闭。
+3. 让顾客强制刷新付款页（Ctrl+F5 或清浏览器缓存）。原站脚本通常带 `immutable` 长缓存，不刷新会继续用旧脚本。
+4. 在浏览器 Network 里确认 `PaymentView-*.js` 的响应体包含 `/__ih/vmq/checkout/`，并且 `cache-control` 是 `no-store`。
+
+原站改版后，如果变量名或写法变了，先在原站 JS 里搜索 `qr.alipay.com`，再调整规则里的捕获正则，让它能匹配新的表达式。关闭规则即可恢复原站的严格校验。
+
 这三层（支付方式筛选、收银台替换、前端注入）各自独立开关；先保证后端返回的支付方式非空，再处理收银台替换。
 
 ### 6. 状态机
