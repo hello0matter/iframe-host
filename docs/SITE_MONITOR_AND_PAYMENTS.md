@@ -301,7 +301,9 @@ return value;
 
 注意：响应规则脚本里的 `request.body` 不一定还有原始请求体，不要靠它取金额；金额优先从响应 `data.pay_amount` 取。解析不到订单号或金额时原样返回，避免误伤其他支付流程。
 
-3. **验证方式**：打开 `/purchase`，至少应出现一个支付方式，且“确认支付”按钮可点击；点击后浏览器开发者工具里 `POST /api/v1/payment/orders` 的响应 `data.pay_url` 应以 `https://hacket.top/__ih/vmq/checkout/` 开头。只要 `pay_url` 仍以 `/pay/` 或 `openapi.alipay.com` 开头，就说明替换规则没有命中。
+3. **验证方式**：打开 `/purchase`，点击确认支付后，在 Network 中检查 `POST /api/v1/payment/orders`：`data.pay_url` 的路径应以 `/__ih/vmq/checkout/` 开头，`data.qr_code` 的域名应是 `hacket.top` 且路径也以 `/__ih/vmq/checkout/` 开头。若 `pay_url` 已指向 VMQ 而 `qr_code` 还指向原站，页面仍可能用原站二维码绘图。
+
+如果原站响应同时返回 `data.pay_url` 和 `data.qr_code`，需填写两个字段：付款链接填 `data.pay_url`，二维码内容填 `data.qr_code`。服务器会一起替换它们；二维码字段使用站点公开的 VMQ 入口，避免页面继续从原站的 `qr_code` 绘制付款码。
 
 这三层（支付方式筛选、收银台替换、前端注入）各自独立开关；先保证后端返回的支付方式非空，再处理收银台替换。
 

@@ -24,7 +24,14 @@ function normalizeCheckout(raw) {
     }
     fields[name] = value;
   }
-  if (mode === 'vmq' && new Set([fields.amount, fields.order, fields.channel, fields.link]).size !== 4) throw new Error('Cashier JSON fields must be distinct');
+  if (mode === 'vmq' && source.qr) {
+    const value = String(source.qr).trim();
+    if (value.length > 200 || !/^[\w-]+(?:\.[\w-]+)*$/.test(value) || value.split('.').some(key => ['__proto__', 'constructor', 'prototype'].includes(key))) {
+      throw new Error('Invalid cashier QR JSON field');
+    }
+    fields.qr = value;
+  }
+  if (mode === 'vmq' && new Set([fields.amount, fields.order, fields.channel, fields.link, ...(fields.qr ? [fields.qr] : [])]).size !== (fields.qr ? 5 : 4)) throw new Error('Cashier JSON fields must be distinct');
   return fields;
 }
 
@@ -73,6 +80,13 @@ function rewriteCheckout(rawText, render, config, siteId, secret) {
   const target = resolveJsonTargets(output, config.link)[0];
   if (!target || !target.parent) throw new Error('Cashier link field removed by a response rule');
   target.parent[target.key] = destination;
+  if (config.mode === 'vmq' && config.qr) {
+    const qrTarget = resolveJsonTargets(output, config.qr)[0];
+    if (!qrTarget || !qrTarget.parent || typeof qrTarget.value !== 'string') throw new Error('Cashier QR field is missing or is not a string');
+    const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
+    if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
+    qrTarget.parent[qrTarget.key] = publicOrigin + destination;
+  }
   return JSON.stringify(output);
 }
 
