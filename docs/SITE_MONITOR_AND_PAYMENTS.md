@@ -319,13 +319,14 @@ function isAlipayQr(value) {
 }
 ```
 
-这时后端即使已经把 `qr_code` 换成 VMQ 收银台链接，页面仍会显示“付款信息或应付金额已变化”“二维码加载失败”或一直重试。后台的“添加原站二维码校验兼容规则”按钮会追加三条**响应文本规则**：
+这时后端即使已经把 `qr_code` 换成 VMQ 收银台链接，页面仍会显示“付款信息或应付金额已变化”“二维码加载失败”或一直重试。后台的“添加原站二维码校验兼容规则”按钮会追加四条**响应文本规则**：
 
 - 旧版 PaymentView 里的 `mn()` 硬校验；
+- 当前版 PaymentView 里比较金额的 `ca()`：只对 VMQ 收银台订单容忍“请求金额”差 1 分（用于原站费率四舍五入），仍要求“实付金额”和订单 `pay_amount` 完全一致、币种为 CNY、订单金额大于 0；
 - 当前版 paymentFlow 里校验二维码的 `v()`（内部使用 `I.test`）；
 - 当前版 paymentFlow 里校验付款链接的 `_()`（内部使用 `S.test`）。
 
-三条规则都只额外接受“HTTPS 且路径以 `/__ih/vmq/checkout/` 开头”的链接；原来的 `https://qr.alipay.com/...`、`/pay/WR.../embed`、HTTP 链接和其他路径仍然按原逻辑处理，不会放宽成任意 URL。
+四条规则都只额外接受“HTTPS 且路径以 `/__ih/vmq/checkout/` 开头”的链接；原来的 `https://qr.alipay.com/...`、`/pay/WR.../embed`、HTTP 链接和其他路径仍然按原逻辑处理，不会放宽成任意 URL。
 
 操作步骤：
 
@@ -334,7 +335,7 @@ function isAlipayQr(value) {
 3. 让顾客强制刷新付款页（Ctrl+F5 或清浏览器缓存）。原站脚本通常带 `immutable` 长缓存，不刷新会继续用旧脚本。
 4. 在浏览器 Network 里确认 `PaymentView-*.js` 和 `paymentFlow-*.js` 的响应体包含 `/__ih/vmq/checkout/`，并且 `cache-control` 是 `no-store`。
 
-原站改版后，如果函数名或写法变了，先在原站 JS 里搜索 `qr.alipay.com`、`WR\d{14}` 或 `I.test` / `S.test`，再调整规则里的匹配表达式。关闭规则即可恢复原站的严格校验。
+原站改版后，如果函数名或写法变了，先在原站 JS 里搜索 `qr.alipay.com`、`WR\d{14}`、`I.test` / `S.test` 或 `requestedMinor`，再调整规则里的匹配表达式。关闭规则即可恢复原站的严格校验。
 
 这三层（支付方式筛选、收银台替换、前端注入）各自独立开关；先保证后端返回的支付方式非空，再处理收银台替换。
 

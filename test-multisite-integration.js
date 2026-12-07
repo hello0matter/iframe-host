@@ -256,7 +256,7 @@ async function main() {
       return { contentType: "application/javascript", body: "const jsMarker = 'js-marker'; // all-marker" };
     }
     if (request.url === "/assets/PaymentView-test.js") {
-      return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'function mn(d){try{const z=new URL(d);return z.protocol==="https:"&&z.hostname==="qr.alipay.com"&&!z.search&&!z.hash}catch{return false}}' };
+      return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'function mn(d){try{const z=new URL(d);return z.protocol==="https:"&&z.hostname==="qr.alipay.com"&&!z.search&&!z.hash}catch{return false}}function wn(v,c){if(!Number.isFinite(v))return null;return Math.round(v*100)}function Wn(c){return typeof c=="string"&&c.trim().toUpperCase()==="CNY"}function ca(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");return u===i.requestedMinor&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}' };
     }
     if (request.url === "/assets/paymentFlow-test.js") {
       return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'const f="payment.recovery.current",M="simplehub_inline",S=/^\\/pay\\/WR\\d{14}[A-Z0-9]{10}\\/embed$/;function _(e){return typeof e=="string"&&S.test(e)?e:""}const I=/^https:\\/\\/qr\\.alipay\\.com\\/[A-Za-z0-9_-]{16,128}$/;function v(e){return typeof e=="string"&&I.test(e)?e:""}' };
@@ -538,15 +538,32 @@ if (!name) return undefined;
 return 'function ' + name + '(e){if(typeof e!="string")return "";if(S.test(e))return e;try{var u=new URL(e);return u.protocol==="https:"&&u.pathname.indexOf("/__ih/vmq/checkout/")===0?e:""}catch(x){return ""}}';`,
     timeout_ms: 1000,
   };
-  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule, flowQrRule, flowPayRule] }) });
+  const amountRule = {
+    enabled: true, direction: "response",
+    url_pattern: "^/assets/.*PaymentView.*\\.js(?:[?#]|$)",
+    match_mode: "regex", target: "text",
+    key: String.raw`function [A-Za-z_$][\w$]*\(e,a,i\)\{const u=wn\(a\.payAmount,a\.currency\)[^}]*\}`,
+    code: `const name = String(value).match(/^function\\s+([A-Za-z_$][\\w$]*)/)?.[1];
+if (!name) return undefined;
+return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&Math.abs(u-i.requestedMinor)<=1))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`,
+    timeout_ms: 1000,
+  };
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule, amountRule, flowQrRule, flowPayRule] }) });
   const patchedJs = await request(`http://127.0.0.1:${proxyPort}/one/assets/PaymentView-test.js`);
   assert.strictEqual(patchedJs.response.status, 200, patchedJs.text);
   assert.ok(patchedJs.text.includes('/__ih/vmq/checkout/'), patchedJs.text);
   assert.strictEqual(patchedJs.response.headers.get('cache-control'), 'no-store');
-  const compatCheck = new Function(`${patchedJs.text}; return mn;`)();
-  assert.strictEqual(compatCheck('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
-  assert.strictEqual(compatCheck('https://qr.alipay.com/abc'), false);
-  assert.strictEqual(compatCheck('http://hacket.top/__ih/vmq/checkout/666ok'), false);
+  const compatCheck = new Function(`${patchedJs.text}; return { mn, ca };`)();
+  assert.strictEqual(compatCheck.mn('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
+  assert.strictEqual(compatCheck.mn('https://qr.alipay.com/abc'), false);
+  assert.strictEqual(compatCheck.mn('http://hacket.top/__ih/vmq/checkout/666ok'), false);
+  const amountOrder = { amount: 1, pay_amount: 1.02, currency: 'CNY', qr_code: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST', pay_url: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST' };
+  const amountConfirmed = { payAmount: 1.01, currency: 'CNY' };
+  const amountQuote = { requestedMinor: 101, payableMinor: 102, currency: 'CNY' };
+  assert.strictEqual(compatCheck.ca(amountOrder, amountConfirmed, amountQuote), true);
+  assert.strictEqual(compatCheck.ca({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1 }, amountQuote), false);
+  assert.strictEqual(compatCheck.ca(amountOrder, { ...amountConfirmed, payAmount: 0.99 }, amountQuote), false);
+  assert.strictEqual(compatCheck.ca({ ...amountOrder, pay_amount: 1.03 }, amountConfirmed, amountQuote), false);
   const patchedFlow = await request(`http://127.0.0.1:${proxyPort}/one/assets/paymentFlow-test.js`);
   assert.strictEqual(patchedFlow.response.status, 200, patchedFlow.text);
   assert.ok(patchedFlow.text.includes('/__ih/vmq/checkout/'), patchedFlow.text);
