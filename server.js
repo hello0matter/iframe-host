@@ -24,6 +24,7 @@ const certIssue = require('./cert-issue');
 const { normalizeAiConfig, serializeAiConfig, publicAiSettings, createAiService } = require('./ai-service');
 
 const ROOT = __dirname;
+const ASSET_CACHE_REVISION = String(Date.now());
 const GEOIP_CITY_DB = process.env.GEOIP_CITY_DB || "";
 const geoCache = new Map();
 const GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1915,8 +1916,10 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     }
   }
   if (requestBody !== null) fwdHeaders["content-length"] = String(requestBody.length);
-  const responseRules = (apiMode || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
-    rule.enabled && rule.direction !== "request" && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
+  const configuredResponseRules = (apiMode || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
+    rule.enabled && rule.direction !== "request");
+  const configuredBodyRules = configuredResponseRules.filter(rule => rule.target !== "header");
+  const responseRules = configuredResponseRules.filter(rule => interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
   const responseHeaderRules = responseRules.filter(rule => rule.target === "header");
   const responseBodyRules = responseRules.filter(rule => rule.target !== "header");
   const scriptContext = responseRules.length ? { request: buildScriptRequest(req, parsed, upstreamUrl), response: null } : null;
@@ -2047,6 +2050,16 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     }
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
+      if (configuredBodyRules.length && parseCookieHeader(req.headers.cookie).ih_asset_rev !== ASSET_CACHE_REVISION) {
+        outHeaders["clear-site-data"] = '"cache"';
+        const cookieKey = Object.keys(outHeaders).find(key => key.toLowerCase() === "set-cookie");
+        const existingCookies = cookieKey ? outHeaders[cookieKey] : undefined;
+        if (cookieKey && cookieKey !== "set-cookie") delete outHeaders[cookieKey];
+        outHeaders["set-cookie"] = [
+          ...(Array.isArray(existingCookies) ? existingCookies : existingCookies ? [existingCookies] : []),
+          `ih_asset_rev=${ASSET_CACHE_REVISION}; Path=/; Max-Age=2592000; SameSite=Lax; HttpOnly`,
+        ];
+      }
       const captchaTicket = captchaService.issue(config, req, outHeaders);
       return bufferAndRewrite(proxyRes, res, outHeaders, text => injectCustomSiteScript(injectPaymentCapture(injectCaptcha(applyBodyRules(rewriteHtml(text, origin, prefix, rules, adminPath, config.id)), config, captchaTicket), config), config), (body, representation) => {
         cacheFallback(body);

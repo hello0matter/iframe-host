@@ -599,6 +599,9 @@ return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.p
   assert.deepStrictEqual(scopedJson.json, { value: "SCOPED-JSON", all: "SCOPED-ALL" });
   const scopedHtml = await request(`http://127.0.0.1:${proxyPort}/one/page.html`);
   assert.ok(scopedHtml.text.includes("SCOPED-HTML") && scopedHtml.text.includes("SCOPED-ALL"), 'matching HTML scope must apply');
+  const scopedHtmlRaw = await requestWithHost('/one/page.html', '666.example.test');
+  assert.strictEqual(scopedHtmlRaw.response.headers.get('clear-site-data'), '"cache"');
+  assert.match(String(scopedHtmlRaw.response.headers.get('set-cookie') || ''), /ih_asset_rev=/);
   assert.ok(!scopedHtml.text.includes("SCOPED-CSS") && !scopedHtml.text.includes("SCOPED-JS") && !scopedHtml.text.includes("SCOPED-JSON"), 'scoped rules must not leak into HTML');
   await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({
     replace_rules: [{ pattern: "all-marker", replacement: "SCOPED-ALL", mode: "literal" }],
