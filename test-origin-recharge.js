@@ -186,6 +186,24 @@ async function main() {
   const multiplierCompleted = await multiplierOrigin.process(multiplierQueued.job.id);
   assert.equal(multiplierCompleted.request_amount, '2.04');
 
+  for (const [mode, expected] of [['requested', '1.60'], ['settled', '1.62']]) {
+    const basisSite = { ...site, payment: normalizePaymentConfig({
+      ...site.payment,
+      recharge: { ...site.payment.recharge, amount_mode: mode, amount_multiplier: 0.8 },
+    }) };
+    const basisOrigin = createOriginRechargeService({ stateFile: path.join(tmp, mode + '-origin.json'), getSites: () => [basisSite], paymentService, env: { IH_ORIGIN_8888_TOKEN: 'origin-token' }, fetchImpl });
+    const { job } = basisOrigin.enqueue({ site_id: 's1', pay_id: 'TEST-BASIS-' + mode, amount: '2.02', paid_amount: '2.02', requested_amount: '2.00' });
+    const result = await basisOrigin.process(job.id);
+    assert.equal(result.request_amount, expected);
+    if (mode === 'requested') {
+      const { job: missing } = basisOrigin.enqueue({ site_id: 's1', pay_id: 'TEST-BASIS-MISSING', amount: '2.02' });
+      const before = calls.length;
+      const rejected = await basisOrigin.process(missing.id);
+      assert.equal(rejected.error_code, 'VMQ_REQUESTED_AMOUNT_MISSING');
+      assert.equal(calls.length, before);
+    }
+  }
+
   // A retry after the QR lookup failed must reuse the origin order instead of
   // creating a second real order at the original site.
   const beforeRetryOrders = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;

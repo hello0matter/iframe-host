@@ -13,6 +13,7 @@ const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = 
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes } = require('./callback-routes');
+const { checkoutSecret, rewriteCheckout } = require('./site-checkout');
 const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monitor');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
@@ -1489,7 +1490,7 @@ function rewriteLocation(loc, origin, prefix) {
   return loc;
 }
 
-function bufferAndRewrite(proxyRes, res, outHeaders, rewriteFn, onComplete) {
+function bufferAndRewrite(proxyRes, res, outHeaders, rewriteFn, onComplete, errorCode) {
   delete outHeaders["content-length"];
   delete outHeaders["content-encoding"];
   const enc = (proxyRes.headers["content-encoding"] || "").toLowerCase();
@@ -1507,7 +1508,10 @@ function bufferAndRewrite(proxyRes, res, outHeaders, rewriteFn, onComplete) {
       res.end(result);
       if (onComplete) setImmediate(() => onComplete(result, "rewritten_client_body"));
     } catch {
-      if (!res.headersSent) res.writeHead(502).end();
+      if (!res.headersSent) {
+        if (errorCode) res.status(502).set('Cache-Control', 'no-store').json({ error: errorCode });
+        else res.writeHead(502).end();
+      }
     }
   });
   body.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); });
@@ -1823,6 +1827,9 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   catch { return res.status(400).end(); }
 
   const apiMode = matchesApiProxy(config.apiProxy, parsed.pathname);
+  const checkout = config.payment?.checkout;
+  const cashierRequest = checkout?.mode !== 'legacy' && req.method === 'POST' && parsed.pathname === checkout?.path;
+  if (cashierRequest && apiMode) return res.status(409).json({ error: 'CHECKOUT_API_PASSTHROUGH_CONFLICT' });
   if (!apiMode && config.oauthBypassPaths && config.oauthBypassPaths.some(bypassPath => parsed.pathname === bypassPath || parsed.pathname.startsWith(bypassPath + "/"))) {
     return res.writeHead(302, { Location: config.targetBase + parsed.pathname + parsed.search }).end();
   }
@@ -1857,7 +1864,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   }
 
   let upstreamUrl = config.targetBase + parsed.pathname + parsed.search;
-  if (!apiMode && config.intercept && config.intercept.enabled &&
+  if (!apiMode && !cashierRequest && config.intercept && config.intercept.enabled &&
       interceptMatches(config.intercept, upstreamUrl, parsed.pathname + parsed.search)) {
     handleIntercept(config, req, res, parsed, upstreamUrl);
     return;
@@ -1993,7 +2000,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       catch (e) { logRuleDebug(config, { direction: "response" }, "error"); return text; }
     };
     const cacheFallback = body => {
-      if (requestRules.length || responseBodyRules.length || config.captcha.enabled) return;
+      if (cashierRequest || requestRules.length || responseBodyRules.length || config.captcha.enabled) return;
       fallbackCache.put(config.id, parsed.pathname + parsed.search, responseContentType, body);
     };
     const finishAudit = (body, representation) => {
@@ -2007,6 +2014,18 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       });
     };
     const { targetOrigin: origin, proxyPrefix: prefix, replaceRules: rules } = config;
+    if (cashierRequest && proxyRes.statusCode >= 200 && proxyRes.statusCode < 400) {
+      if (proxyRes.statusCode >= 300 || !/^(?:application\/json|application\/[^;]+\+json)\b/i.test(proxyRes.headers['content-type'] || '')) {
+        proxyRes.resume();
+        return res.status(502).json({ error: 'CHECKOUT_JSON_REQUIRED' });
+      }
+      outHeaders['cache-control'] = 'no-store';
+      outHeaders['referrer-policy'] = 'no-referrer';
+      return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
+        if (checkout.mode === 'vmq' && !config.payment.enabled) throw new Error('Site payment disabled');
+        return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback));
+      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '$1[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
+    }
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
       const captchaTicket = captchaService.issue(config, req, outHeaders);

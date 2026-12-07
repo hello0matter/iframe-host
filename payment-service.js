@@ -27,7 +27,8 @@ class PaymentError extends Error {
   }
 }
 
-const ORIGIN_AMOUNT_MODES = new Set(['settled', 'fixed']);
+const { normalizeCheckout } = require('./site-checkout');
+const ORIGIN_AMOUNT_MODES = new Set(['settled', 'requested', 'fixed']);
 const DEFAULT_RECHARGE_BODY = Object.freeze({
   amount: '{{amount}}',
 });
@@ -221,6 +222,7 @@ function normalizePaymentConfig(raw) {
   return {
     enabled: source.enabled === true,
     adapter,
+    checkout: normalizeCheckout(source.checkout),
     capture_enabled: source.capture_enabled === true,
     capture_url_pattern: capturePattern,
     capture_match_mode: captureMode,

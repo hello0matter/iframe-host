@@ -127,13 +127,18 @@ function buildPrompt({ site, rules, audit }) {
       target_url: site.targetBase,
       proxy_hosts: site.proxyHosts || [],
     },
-    current_rules: rules || [],
+    current_rules: (rules || []).slice(0, 60).map(rule => redact({
+      enabled: rule.enabled, direction: rule.direction, url_pattern: rule.url_pattern,
+      match_mode: rule.match_mode, target: rule.target, key: rule.key,
+    })),
     recent_traffic: (audit || []).slice(0, MAX_AUDIT_ROWS).map(trimAuditRow),
   };
   const system = [
     "You are a defensive web-proxy payment diagnostics assistant.",
     "Analyze only the supplied redacted traffic samples. Do not invent endpoints or values.",
     "Goal: explain why a payment/checkout flow is broken and propose safe, minimal request/response value rules.",
+    "Identify the observed stage: method list, order creation, cashier redirect or QR rendering, or settlement. Distinguish evidence from guesses and say what sample is missing.",
+    "Separate the customer's requested amount, VMQ matching adjustment, upstream cashier quote, and confirmed settlement. Do not propose rules that change charged, credited, or settled amounts, or treat a query parameter or display-only rewrite as the authoritative price.",
     "Rules use these fields: enabled, direction (request|response), url_pattern, match_mode (regex|literal), target (json|header|form|text|query), key, code, timeout_ms.",
     "target=query is valid only for direction=request. JSON keys support wildcards such as data.items[*].pay_amount. text uses a capture regex as key and replaces capture group 1 when present.",
     "Scripts run in an isolated sandbox. Available variables: value, key, request, response, site, console. Return the replacement value; return undefined to keep the original; null removes a header/form/query value, stores JSON null, or clears text.",
@@ -165,7 +170,7 @@ function normalizeRecommendations(parsed, parseRule) {
       const normalized = parseRule([raw])[0];
       if (!normalized) throw new Error("empty rule");
       accepted.push({
-        enabled: normalized.enabled,
+        enabled: false,
         direction: normalized.direction,
         url_pattern: normalized.urlPattern,
         match_mode: normalized.matchMode,

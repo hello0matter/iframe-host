@@ -58,7 +58,7 @@ function captureMatches(site, method, requestUrl) {
 }
 
 function injectPaymentCapture(html, site) {
-  if (!site.payment?.enabled || !site.payment?.capture_enabled) return html;
+  if (!site.payment?.enabled || !site.payment?.capture_enabled || site.payment?.checkout?.mode === 'vmq') return html;
   const fields = JSON.stringify(site.payment.field_map || {});
   const tag = '<script defer src="/__ih/payment/capture.js" data-ih-payment-site="' + encodeURIComponent(site.id) +
     '" data-ih-payment-pattern="' + encodeURIComponent(site.payment.capture_url_pattern) +
@@ -100,7 +100,7 @@ function mountPaymentRoutes(app, { service, adminBase, ensureAuth, getSites, ori
     try { origin = new URL(req.get('origin')); } catch { return res.status(403).json({ error: 'PAYMENT_CAPTURE_ORIGIN_REQUIRED' }); }
     if (origin.host !== req.get('host') || (req.get('sec-fetch-site') && req.get('sec-fetch-site') !== 'same-origin')) return res.status(403).json({ error: 'PAYMENT_CAPTURE_ORIGIN_INVALID' });
     const site = getSites().find(candidate => candidate.id === req.params.siteId && candidate.enabled);
-    if (!site || !site.payment?.enabled || !site.payment?.capture_enabled) return res.status(404).json({ error: 'PAYMENT_CAPTURE_DISABLED' });
+    if (!site || !site.payment?.enabled || !site.payment?.capture_enabled || site.payment?.checkout?.mode === 'vmq') return res.status(404).json({ error: 'PAYMENT_CAPTURE_DISABLED' });
     if (!captureMatches(site, req.body?.method, req.body?.url)) return res.status(422).json({ error: 'PAYMENT_CAPTURE_IGNORED' });
     const response = req.body?.response;
     if (!response || typeof response !== 'object' || Array.isArray(response)) return res.status(422).json({ error: 'PAYMENT_CAPTURE_INVALID' });

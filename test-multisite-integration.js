@@ -147,7 +147,7 @@ async function main() {
   for (const file of ['callback-admin.js','callback-browser.html']) fs.copyFileSync(path.join(ROOT,'public',file),path.join(adminPath,file));
   fs.copyFileSync(path.join(ROOT, 'captcha-service.js'), path.join(tmp, 'captcha-service.js'));
   fs.copyFileSync(path.join(ROOT, 'public', 'captcha-client.js'), path.join(adminPath, 'captcha-client.js'));
-  for (const file of ['site-monitor.js', 'payment-service.js', 'payment-routes.js', 'origin-recharge-service.js', 'cert-issue.js']) fs.copyFileSync(path.join(ROOT, file), path.join(tmp, file));
+  for (const file of ['site-monitor.js', 'site-checkout.js', 'payment-service.js', 'payment-routes.js', 'origin-recharge-service.js', 'cert-issue.js']) fs.copyFileSync(path.join(ROOT, file), path.join(tmp, file));
   fs.mkdirSync(path.join(tmp, 'payment-adapters'), { recursive: true });
   for (const file of ['index.js', 'generic.js', 'xp-pay.js', 'vmq.js']) fs.copyFileSync(path.join(ROOT, 'payment-adapters', file), path.join(tmp, 'payment-adapters', file));
   fs.copyFileSync(path.join(ROOT, 'public', 'payment-capture.js'), path.join(adminPath, 'payment-capture.js'));
@@ -175,6 +175,7 @@ async function main() {
   upstreamOne = createTlsUpstream(upstreamOnePort, (request, rawResponse) => {
     lastUpstreamOneHeaders = request.headers;
     lastUpstreamOneUrl = request.url;
+    if (request.url === '/checkout-integration' && request.method === 'POST') return { status: 201, contentType: 'application/json', body: JSON.stringify({ data: { ref: 'integration-order', amount: '2.00', pay_amount: '2.02', channel: 'alipay', pay_url: 'https://cashier.example.test/pay' } }) };
     if (request.url.startsWith('/v1/')) {
       if (['/v1/stream', '/v1/disconnect', '/v1/idle'].includes(request.url)) {
         rawResponse.writeHead(200, { 'content-type': 'text/event-stream', 'x-api-original': 'yes' });
@@ -273,7 +274,7 @@ async function main() {
   await listen(upstreamTwo.server, upstreamTwo.port);
   proxy = spawn(process.execPath, ["server.js"], {
     cwd: tmp,
-    env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0", CONFIG_FILE: configPath, VISITOR_DATA_FILE: visitorPath, AUDIT_LOG_DIR: auditPath, FALLBACK_CACHE_FILE: fallbackCachePath, UPSTREAM_TIMEOUT_MS: "100" },
+    env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0", CONFIG_FILE: configPath, VISITOR_DATA_FILE: visitorPath, AUDIT_LOG_DIR: auditPath, FALLBACK_CACHE_FILE: fallbackCachePath, UPSTREAM_TIMEOUT_MS: "100", IH_CALLBACK_VMQ_INTEGRATION_KEY: 'test-only-integration-key-not-production' },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverOutput = "";
@@ -756,6 +757,21 @@ async function main() {
   const cleared = await api("/api/sites/default/audit-logs", token, { method: "DELETE", body: JSON.stringify({ confirm: "CLEAR default" }) });
   assert.strictEqual(cleared.removed, 3);
   assert.strictEqual((await api("/api/sites/default/audit-logs", token)).total, 0);
+
+  const cashier = { mode: 'vmq', path: '/checkout-integration', link: 'data.pay_url', amount: 'data.amount', order: 'data.ref', channel: 'data.channel' };
+  await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({
+    payment: { enabled: true, checkout: cashier }, external_callback: { vmq_enabled: true, vmq_key_env: 'IH_CALLBACK_VMQ_INTEGRATION_KEY' },
+    response_rules: [{ enabled: true, url_pattern: '^/checkout-integration$', match_mode: 'regex', direction: 'response', target: 'json', key: 'data.amount', code: 'return "2.40";' }],
+  }) });
+  const cashierPost = () => request(`http://127.0.0.1:${proxyPort}/one/checkout-integration`, { method: 'POST' });
+  const vmqCheckout = await cashierPost();
+  assert.strictEqual(vmqCheckout.response.status, 201);
+  assert.strictEqual(vmqCheckout.json.data.amount, '2.40');
+  assert.ok(vmqCheckout.response.headers.get('cache-control').includes('no-store'));
+  const ticket = new URL(vmqCheckout.json.data.pay_url, apiUrl('')).searchParams.get('ticket');
+  assert.strictEqual(require('./site-checkout').readCheckoutTicket(ticket, 'default', 'test-only-integration-key-not-production').price, '2.00');
+  await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: { ...cashier, mode: 'origin' } } }) });
+  assert.strictEqual((await cashierPost()).json.data.pay_url, 'https://cashier.example.test/pay');
 
   await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ target_url: "https://127.0.0.1:1/" }) });
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ api_proxy: { enabled: true, path_prefixes: ['/cached'] } }) });

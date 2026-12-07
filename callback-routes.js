@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('node:path');
 const { createHmac, randomBytes } = require('node:crypto');
 const { CallbackError } = require('./callback-service');
+const { checkoutSecret, readCheckoutTicket } = require('./site-checkout');
 
 function checkoutOrigin(value, allowLoopback = false) {
   try {
@@ -164,11 +165,15 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, pa
     }
     const site = getSites().find(s => s.id === req.params.siteId && s.enabled);
     if (!site) throw new CallbackError('VMQ_CHECKOUT_SITE_NOT_FOUND',404);
+    const mode = site.payment?.checkout?.mode || 'legacy';
+    if (mode === 'origin' || (mode === 'vmq' && !site.payment.enabled)) throw new CallbackError('VMQ_CHECKOUT_DISABLED', 404);
+    const order = mode === 'vmq'
+      ? readCheckoutTicket(req.query.ticket, site.id, checkoutSecret(service.bindingStatus(site.id)))
+      : { pay_id: req.query.pay_id, price: req.query.price, type: req.query.type };
+    if (!order) throw new CallbackError('VMQ_CHECKOUT_TICKET_INVALID', 400);
     const data = await createVmqCheckout({
       site_id: site.id,
-      pay_id: req.query.pay_id,
-      price: req.query.price,
-      type: req.query.type,
+      ...order,
     }, service, { requireTemplate:false, paymentService });
     res.redirect(302, data.checkoutUrl);
   }));

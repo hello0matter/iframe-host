@@ -58,15 +58,18 @@ function fakeFetch(reply, status = 200) {
   const testResult = await chatService.test(ai);
   assert.equal(testResult.ok, true);
   const analysis = await chatService.analyze({
-    ai, site: { id: 's1', name: 'S', targetBase: 'https://u.test', proxyHosts: [] }, rules: [], audit: [{ timestamp: Date.now(), request: { method: 'POST', path: '/api/pay', headers: { authorization: 'Bearer secret' }, body: 'card=1234' }, response: { status: 200, headers: {}, body: '{"data":1}' } }],
+    ai, site: { id: 's1', name: 'S', targetBase: 'https://u.test', proxyHosts: [] }, rules: [{ direction: 'response', url_pattern: '/sample', code: 'return "do-not-send-script";' }], audit: [{ timestamp: Date.now(), request: { method: 'POST', path: '/api/pay', headers: { authorization: 'Bearer secret' }, body: 'card=1234' }, response: { status: 200, headers: {}, body: '{"data":1}' } }],
     parseRule: require('./ai-service').parseJsonReply ? (arr) => arr.map(r => ({ enabled: r.enabled !== false, direction: r.direction, urlPattern: r.url_pattern, matchMode: r.match_mode, target: r.target, key: r.key, code: r.code, timeoutMs: r.timeout_ms })) : null,
   });
   assert.equal(analysis.ok, true);
   assert.equal(analysis.recommended_rules.length, 1);
   assert.equal(analysis.recommended_rules[0].key, 'data.pay_url');
+  assert.equal(analysis.recommended_rules[0].enabled, false);
   // The outgoing payload must be redacted before it leaves the process.
   const sent = JSON.stringify(chatFetch.calls[chatFetch.calls.length - 1].body);
   assert.equal(sent.includes('Bearer secret'), false);
+  assert.equal(sent.includes('do-not-send-script'), false);
+  assert.ok(sent.includes('/sample'));
   assert.equal(sent.includes('card=1234'), true, 'non-secret body should be visible to analysis');
 
   // Responses protocol parsing.

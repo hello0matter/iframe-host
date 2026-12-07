@@ -393,7 +393,15 @@ function createOriginRechargeService(options = {}) {
     // compatibility fallback for old jobs created before paid_amount existed.
     let amount = Number(job.paid_amount || job.amount);
     if (config.amount_mode === 'fixed') amount = Number(config.fixed_amount);
-    else amount = amount * config.amount_multiplier;
+    else {
+      if (config.amount_mode === 'requested') {
+        amount = Number(job.requested_amount);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          throw new OriginRechargeError('VMQ_REQUESTED_AMOUNT_MISSING', 'VMQ original order amount is missing; cannot calculate the origin recharge without it', 422);
+        }
+      }
+      amount = amount * config.amount_multiplier;
+    }
     if (config.min_amount && amount < Number(config.min_amount)) {
       throw new OriginRechargeError('ORIGIN_AMOUNT_TOO_SMALL', 'Origin recharge amount ' + amount.toFixed(2) + ' is below the configured minimum ' + config.min_amount);
     }

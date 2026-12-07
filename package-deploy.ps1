@@ -23,6 +23,7 @@ $items = @(
     "api-proxy.js",
     "callback-service.js",
     "callback-routes.js",
+    "site-checkout.js",
     "callback-script-worker.js",
     "test-callback-service.js",
     "test-callback-migration.js",

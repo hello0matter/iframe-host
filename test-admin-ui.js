@@ -114,6 +114,11 @@ const evaluate = code => vm.runInContext(code, context);
 }
 
 async function main() {
+  const sampleOrders = `[{amount_source:'vmq_paid',requested_amount:'2.00',paid_amount:'2.02',request_amount:'1.60',pay_amount:'1.64'},{amount_source:'manual',paid_amount:'9.99',amount:'9.99'}]`;
+  assert.equal(evaluate(`orderAmountCells(${sampleOrders}[0])`), '<td>2.00</td><td>2.02</td><td>1.60</td><td>1.64</td>');
+  assert.equal(evaluate(`orderAmountCells(${sampleOrders}[1])`), '<td>—</td><td>—</td><td>—</td><td>—</td>');
+  assert.match(evaluate(`ordersCsv(${sampleOrders})`), /"2\.00","2\.02","1\.60","1\.64"/);
+  assert.equal(evaluate(`orderRows=${sampleOrders};$('ordersSearch').value='1.60';orderFiltered().length`), 1);
   const visibility = new Map();
   for (const id of ['sitePaymentCaptureOptions', 'sitePaymentRechargeFixedField', 'sitePaymentRechargeMultiplierField']) {
     const node = context.document.getElementById(id);
@@ -132,11 +137,13 @@ async function main() {
   const draft = evaluate("(() => { const original = addResponseRule; let draft; try { addResponseRule = rule => { draft = rule; }; addVmqCheckoutRule(); return draft; } finally { addResponseRule = original; } })()");
   assert.equal(draft.enabled, false);
   assert.equal(draft.key, 'data');
-  const sample = { out_trade_no: 'demo-1', pay_amount: '2.02', payment_type: 'simplehub_alipay', pay_url: '/pay/demo/embed' };
+  const sample = { out_trade_no: 'demo-1', order_amount: '2.00', pay_amount: '2.02', payment_type: 'simplehub_alipay', pay_url: '/pay/demo/embed' };
   const sandbox = { value: sample, site: { id: 'demo' } };
   assert.equal(vm.runInNewContext(`(function(){${draft.code}})()`, sandbox), undefined);
-  const example = draft.code.replace('const checkoutOrigin = "";', 'const checkoutOrigin = "https://checkout.example.test";');
-  assert.equal(vm.runInNewContext(`(function(){${example}})()`, sandbox).pay_url, 'https://checkout.example.test/__ih/vmq/checkout/demo?pay_id=demo-1&price=2.02&type=2');
+  const legacy = draft.code.replace('const checkoutOrigin = "";', 'const checkoutOrigin = "https://checkout.example.test";');
+  assert.equal(vm.runInNewContext(`(function(){${legacy}})()`, sandbox), undefined);
+  const example = legacy.replace('const originalAmountField = "";', 'const originalAmountField = "order_amount";');
+  assert.equal(vm.runInNewContext(`(function(){${example}})()`, sandbox).pay_url, 'https://checkout.example.test/__ih/vmq/checkout/demo?pay_id=demo-1&price=2.00&type=2');
   assert.equal(vm.runInNewContext(`(function(){${example}})()`, { ...sandbox, value: { ...sample, payment_type: 'balance' } }), undefined);
   assert.equal(evaluate("Object.keys(I18N.en).sort().join()"), evaluate("Object.keys(I18N.zh).sort().join()"));
   assert.ok(evaluate("localizeError('site id: 1-64 chars [A-Za-z0-9_-]')").includes('站点 ID'));
@@ -198,8 +205,17 @@ async function main() {
   assert.ok(elements.get('helpContents').innerHTML.includes('href="#guide-0"'));
   assert.ok(elements.get('helpContent').innerHTML.includes('全局设置与中英文切换'));
   assert.ok(elements.get('helpContent').innerHTML.includes('审计'));
+  assert.ok(html.includes('id="ordersHelp"'));
+  assert.ok(elements.get('helpContents').innerHTML.includes('href="#guide-payment-amounts"'));
+  assert.ok(elements.get('helpContent').innerHTML.includes('¥2.02 × 0.8 ≈ ¥1.62'));
+  assert.ok(elements.get('helpContent').innerHTML.includes('AI 不算金额、不下单、不验签、不付款'));
+  evaluate("guideReturnTab='orders';renderHelp()");
+  assert.equal(elements.get('helpBack').textContent, '返回支付订单');
   evaluate("LANG='en';renderHelp()");
   assert.ok(elements.get('helpContent').innerHTML.includes('Global settings and language'));
+  assert.ok(elements.get('helpContents').innerHTML.includes('href="#guide-payment-ai"'));
+  assert.ok(elements.get('helpContent').innerHTML.includes('Payment amounts: a ¥2 example'));
+  assert.equal(elements.get('helpBack').textContent, 'Back to payment orders');
   assert.ok(evaluate("localizeError('site id: 1-64 chars [A-Za-z0-9_-]')").includes('Site ID'));
   assert.equal(evaluate('HELP.zh.length'), evaluate('HELP.en.length'));
   for (const lang of ['zh', 'en']) {
