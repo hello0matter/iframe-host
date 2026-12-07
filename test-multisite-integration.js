@@ -258,6 +258,9 @@ async function main() {
     if (request.url === "/assets/PaymentView-test.js") {
       return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'function mn(d){try{const z=new URL(d);return z.protocol==="https:"&&z.hostname==="qr.alipay.com"&&!z.search&&!z.hash}catch{return false}}' };
     }
+    if (request.url === "/assets/paymentFlow-test.js") {
+      return { contentType: "application/javascript", headers: { "cache-control": "public, max-age=31536000, immutable" }, body: 'const f="payment.recovery.current",M="simplehub_inline",S=/^\\/pay\\/WR\\d{14}[A-Z0-9]{10}\\/embed$/;function _(e){return typeof e=="string"&&S.test(e)?e:""}const I=/^https:\\/\\/qr\\.alipay\\.com\\/[A-Za-z0-9_-]{16,128}$/;function v(e){return typeof e=="string"&&I.test(e)?e:""}' };
+    }
     if (request.url === "/scope-mutate.json") {
       return { contentType: "application/json", body: JSON.stringify({ value: "json-marker", all: "all-marker" }) };
     }
@@ -515,7 +518,27 @@ async function main() {
     code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(e){return false}})(arguments[0])';`,
     timeout_ms: 1000,
   };
-  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule] }) });
+  const flowQrRule = {
+    enabled: true, direction: "response",
+    url_pattern: "^/assets/.*paymentFlow.*\\.js(?:[?#]|$)",
+    match_mode: "regex", target: "text",
+    key: String.raw`function [A-Za-z_$][\w$]*\(e\)\{return typeof e=="string"&&I\.test\(e\)\?e:""\}`,
+    code: `const name = String(value).split('(')[0].replace('function', '').trim();
+if (!name) return undefined;
+return 'function ' + name + '(e){if(typeof e!="string")return "";if(I.test(e))return e;try{var u=new URL(e);return u.protocol==="https:"&&u.pathname.indexOf("/__ih/vmq/checkout/")===0?e:""}catch(x){return ""}}';`,
+    timeout_ms: 1000,
+  };
+  const flowPayRule = {
+    enabled: true, direction: "response",
+    url_pattern: "^/assets/.*paymentFlow.*\\.js(?:[?#]|$)",
+    match_mode: "regex", target: "text",
+    key: String.raw`function [A-Za-z_$][\w$]*\(e\)\{return typeof e=="string"&&S\.test\(e\)\?e:""\}`,
+    code: `const name = String(value).split('(')[0].replace('function', '').trim();
+if (!name) return undefined;
+return 'function ' + name + '(e){if(typeof e!="string")return "";if(S.test(e))return e;try{var u=new URL(e);return u.protocol==="https:"&&u.pathname.indexOf("/__ih/vmq/checkout/")===0?e:""}catch(x){return ""}}';`,
+    timeout_ms: 1000,
+  };
+  await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule, flowQrRule, flowPayRule] }) });
   const patchedJs = await request(`http://127.0.0.1:${proxyPort}/one/assets/PaymentView-test.js`);
   assert.strictEqual(patchedJs.response.status, 200, patchedJs.text);
   assert.ok(patchedJs.text.includes('/__ih/vmq/checkout/'), patchedJs.text);
@@ -524,6 +547,17 @@ async function main() {
   assert.strictEqual(compatCheck('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
   assert.strictEqual(compatCheck('https://qr.alipay.com/abc'), false);
   assert.strictEqual(compatCheck('http://hacket.top/__ih/vmq/checkout/666ok'), false);
+  const patchedFlow = await request(`http://127.0.0.1:${proxyPort}/one/assets/paymentFlow-test.js`);
+  assert.strictEqual(patchedFlow.response.status, 200, patchedFlow.text);
+  assert.ok(patchedFlow.text.includes('/__ih/vmq/checkout/'), patchedFlow.text);
+  assert.strictEqual(patchedFlow.response.headers.get('cache-control'), 'no-store');
+  const flowCheck = new Function(`${patchedFlow.text}; return {v,_};`)();
+  assert.strictEqual(flowCheck.v('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST');
+  assert.strictEqual(flowCheck.v('https://qr.alipay.com/abcdefghijklmnop'), 'https://qr.alipay.com/abcdefghijklmnop');
+  assert.strictEqual(flowCheck.v('http://hacket.top/__ih/vmq/checkout/666ok'), '');
+  assert.strictEqual(flowCheck._('/pay/WR12345678901234ABCDEFGHIJ/embed'), '/pay/WR12345678901234ABCDEFGHIJ/embed');
+  assert.strictEqual(flowCheck._('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST');
+  assert.strictEqual(flowCheck._('http://hacket.top/__ih/vmq/checkout/666ok'), '');
 
   // A rule may be limited to one response type. Old rules without scope keep
   // applying everywhere, and every request keeps its own filter context.
