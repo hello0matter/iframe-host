@@ -545,7 +545,7 @@ return 'function ' + name + '(e){if(typeof e!="string")return "";if(S.test(e))re
     key: String.raw`function [A-Za-z_$][\w$]*\(e,a,i\)\{const u=wn\(a\.payAmount,a\.currency\)[^}]*\}`,
     code: `const name = String(value).match(/^function\\s+([A-Za-z_$][\\w$]*)/)?.[1];
 if (!name) return undefined;
-return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&Math.abs(u-i.requestedMinor)<=1))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`,
+return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&(u===i.payableMinor||Math.abs(u-i.requestedMinor)<=1)))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`,
     timeout_ms: 1000,
   };
   await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ response_rules: [...responseRules, qrCompatRule, amountRule, flowQrRule, flowPayRule] }) });
@@ -561,6 +561,8 @@ return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.p
   const amountConfirmed = { payAmount: 1.01, currency: 'CNY' };
   const amountQuote = { requestedMinor: 101, payableMinor: 102, currency: 'CNY' };
   assert.strictEqual(compatCheck.ca(amountOrder, amountConfirmed, amountQuote), true);
+  assert.strictEqual(compatCheck.ca(amountOrder, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), true);
+  assert.strictEqual(compatCheck.ca({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), false);
   assert.strictEqual(compatCheck.ca({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1 }, amountQuote), false);
   assert.strictEqual(compatCheck.ca(amountOrder, { ...amountConfirmed, payAmount: 0.99 }, amountQuote), false);
   assert.strictEqual(compatCheck.ca({ ...amountOrder, pay_amount: 1.03 }, amountConfirmed, amountQuote), false);

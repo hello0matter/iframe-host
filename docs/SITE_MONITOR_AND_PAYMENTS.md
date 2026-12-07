@@ -322,7 +322,7 @@ function isAlipayQr(value) {
 这时后端即使已经把 `qr_code` 换成 VMQ 收银台链接，页面仍会显示“付款信息或应付金额已变化”“二维码加载失败”或一直重试。后台的“添加原站二维码校验兼容规则”按钮会追加四条**响应文本规则**：
 
 - 旧版 PaymentView 里的 `mn()` 硬校验；
-- 当前版 PaymentView 里比较金额的 `ca()`：只对 VMQ 收银台订单容忍“请求金额”差 1 分（用于原站费率四舍五入），仍要求“实付金额”和订单 `pay_amount` 完全一致、币种为 CNY、订单金额大于 0；
+- 当前版 PaymentView 的金额比较函数 `ca()`，只对 VMQ 收银台订单放宽：确认金额可等于应付金额（`payableMinor`），或与请求金额相差 1 分；订单 `pay_amount` 必须等于 `payableMinor`，币种为 CNY，订单金额大于 0。
 - 当前版 paymentFlow 里校验二维码的 `v()`（内部使用 `I.test`）；
 - 当前版 paymentFlow 里校验付款链接的 `_()`（内部使用 `S.test`）。
 

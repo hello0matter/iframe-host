@@ -189,6 +189,8 @@ async function main() {
   const amountConfirmed = { payAmount: 1.01, currency: 'CNY' };
   const amountQuote = { requestedMinor: 101, payableMinor: 102, currency: 'CNY' };
   assert.equal(amountCheck(amountOrder, amountConfirmed, amountQuote), true);
+  assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), true, 'VMQ confirmation may use the payable amount');
+  assert.equal(amountCheck({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), false, 'payable amount does not loosen non-VMQ validation');
   assert.equal(amountCheck({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1 }, amountQuote), false);
   assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 0.99 }, amountQuote), false);
   assert.equal(amountCheck({ ...amountOrder, pay_amount: 1.03 }, amountConfirmed, amountQuote), false);

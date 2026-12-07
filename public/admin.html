@@ -2181,7 +2181,7 @@ return 'function ' + name + '(e){if(typeof e!="string")return "";if(S.test(e))re
   const amountKey = String.raw`function [A-Za-z_$][\w$]*\(e,a,i\)\{const u=wn\(a\.payAmount,a\.currency\)[^}]*\}`;
   const amountCode = `const name = String(value).match(/^function\\s+([A-Za-z_$][\\w$]*)/)?.[1];
 if (!name) return undefined;
-return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&Math.abs(u-i.requestedMinor)<=1))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`;
+return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&(u===i.payableMinor||Math.abs(u-i.requestedMinor)<=1)))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`;
   const rules = [
     { pattern: paymentViewPattern, key: paymentViewKey, code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(e){return false}})(arguments[0])';` },
     { pattern: paymentViewPattern, key: amountKey, code: amountCode },
