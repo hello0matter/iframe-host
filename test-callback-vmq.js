@@ -175,7 +175,7 @@ async function main() {
     assert.equal((await (await checkout()).json()).message,'VMQ_CHECKOUT_STATUS_UNKNOWN');
     assert.equal(requests.length,5);
     reply = 'success';
-    const { normalizeCheckout, rewriteCheckout, readCheckoutTicket } = require('./site-checkout');
+    const { normalizeCheckout, rewriteCheckout, readCheckoutTicket, rewriteCheckoutQr } = require('./site-checkout');
     const mapping = { path:'/api/orders', link:'data.pay_url', amount:'data.amount', order:'data.ref', channel:'data.channel' };
     site.payment = { enabled: true, checkout: normalizeCheckout({ mode:'vmq', ...mapping }) };
     assert.equal((await fetch(publicUrl,{redirect:'manual'})).status,400);
@@ -208,6 +208,15 @@ async function main() {
     assert.equal(requests.at(-1).payId,'signed-checkout-1');
     assert.equal(requests.at(-1).price,'2.00');
     assert.equal(requests.at(-1).type,'2');
+    const qrEndpointConfig = normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });
+    const ticketOrder = JSON.stringify({ data:{ ref:'17143', amount:'2.00', pay_amount:'2.02', channel:'simplehub_alipay', pay_url:'https://origin.example.test/pay' } });
+    rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key);
+    const qrEndpoint = JSON.stringify({ code:0, data:{ order_id:17143, out_trade_no:'sub2_orders_17143', pay_amount:2.02, qr_code:'https://qr.alipay.com/2m611470u7ertj82lsoqc26' } });
+    const qrRewritten = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143'));
+    assert.match(qrRewritten.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
+    assert.doesNotMatch(qrRewritten.data.qr_code, /qr\.alipay\.com/);
+    assert.equal(readCheckoutTicket(new URL(qrRewritten.data.qr_code).searchParams.get('ticket'), site.id, key).pay_id, '17143');
+    assert.equal(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/orders', key, '17143'), qrEndpoint);
     site.payment.checkout = originMode;
     assert.equal((await fetch(signedLink,{redirect:'manual'})).status,404);
     assert.equal(requests.length,6);

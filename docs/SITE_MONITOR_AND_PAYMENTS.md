@@ -303,7 +303,7 @@ return value;
 
 3. **验证方式**：打开 `/purchase`，点击确认支付后，在 Network 中检查 `POST /api/v1/payment/orders`：`data.pay_url` 的路径应以 `/__ih/vmq/checkout/` 开头，`data.qr_code` 的域名应是 `hacket.top` 且路径也以 `/__ih/vmq/checkout/` 开头。若 `pay_url` 已指向 VMQ 而 `qr_code` 还指向原站，页面仍可能用原站二维码绘图。
 
-如果原站响应同时返回 `data.pay_url` 和 `data.qr_code`，需填写两个字段：付款链接填 `data.pay_url`，二维码内容填 `data.qr_code`。服务器会一起替换它们；二维码字段使用站点公开的 VMQ 入口，避免页面继续从原站的 `qr_code` 绘制付款码。 付款入口票据有效 30 分钟；过期后会显示中英文说明页，顾客应回到原站重新发起充值，而不是扫描旧二维码。
+如果原站响应同时返回 `data.pay_url` 和 `data.qr_code`，需填写两个字段：付款链接填 `data.pay_url`，二维码内容填 `data.qr_code`。服务器会一起替换它们；二维码字段使用站点公开的 VMQ 入口，避免页面继续从原站的 `qr_code` 绘制付款码。 付款入口票据有效 30 分钟；过期后会显示中英文说明页，顾客应回到原站重新发起充值，而不是扫描旧二维码。 如果原站付款页下单后还会单独请求取码接口（例如 `/api/v1/payment/orders/17143/simplehub-qr`），只改下单响应不够；在「单独取码接口的路径规则」填入该路径正则（例如 `^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)`），取码响应里的二维码字段也会改指向同一笔 VMQ 收银单。
 
 这三层（支付方式筛选、收银台替换、前端注入）各自独立开关；先保证后端返回的支付方式非空，再处理收银台替换。
 

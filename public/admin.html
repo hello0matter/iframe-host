@@ -129,7 +129,7 @@
 <label class="field">Order reference JSON field<input id="siteCheckoutOrder" placeholder="data.out_trade_no"></label>
 <label class="field">Payment channel JSON field<input id="siteCheckoutChannel" placeholder="data.payment_type"></label>
 </div>
-<div class="row"><label class="field">QR content JSON field (optional)<input id="siteCheckoutQr" placeholder="data.qr_code"><span class="hint">If the site renders a QR directly from another response field, enter it here too.</span></label></div>
+<div class="row"><label class="field">QR content JSON field (optional)<input id="siteCheckoutQr" placeholder="data.qr_code"><span class="hint">If the site renders a QR directly from another response field, enter it here too.</span></label><label class="field">Separate QR endpoint path regex (optional)<input id="siteCheckoutQrUrl" placeholder="^/api/v1/payment/orders/[^/]+/qr(?:[?#]|$)"><span class="hint">If the page fetches the QR again from another endpoint after ordering, match that path here. The QR field in that endpoint response is replaced too.</span></label></div>
 </div></div>
 <div class="actions"><button type="button" class="secondary" id="sitePaymentAiJump">Find AI payment diagnosis</button></div>
 <div id="sitePaymentCaptureOptions" class="grid">
@@ -284,10 +284,10 @@ en: {
 "orders.originDue":"Origin amount due",
 "orders.help":"Payment amount help",
 "orders.helpBack":"Back to payment orders",
-"checkout.mode":"Customer cashier","checkout.legacy":"Keep existing rules","checkout.origin":"Original-site cashier","checkout.vmq":"VMQ cashier","checkout.qrPlaceholder":"data.qr_code",
+"checkout.mode":"Customer cashier","checkout.legacy":"Keep existing rules","checkout.origin":"Original-site cashier","checkout.vmq":"VMQ cashier","checkout.qrPlaceholder":"data.qr_code","checkout.qrUrlPlaceholder":"^/api/v1/payment/orders/[^/]+/qr(?:[?#]|$)",
 "checkout.mappingHint":"Read the original response before JSON scripts run. VMQ mode replaces the payment link and, when configured, the QR content too, so the original site's QR cannot remain in use.",
 "checkout.vmqHint":"Use the original requested amount field, not the cashier quote or a rewritten display amount. Requires the payment switch and signed VMQ callback setup. Browser capture is disabled in this mode.",
-"checkout.path":"Exact order POST path","checkout.link":"Payment link JSON field","checkout.qr":"QR content JSON field (optional)","checkout.qrHint":"If the site renders a QR directly from another response field, enter it here too.","checkout.amount":"Requested amount JSON field","checkout.order":"Order reference JSON field","checkout.channel":"Payment channel JSON field",
+"checkout.path":"Exact order POST path","checkout.link":"Payment link JSON field","checkout.qr":"QR content JSON field (optional)","checkout.qrHint":"If the site renders a QR directly from another response field, enter it here too.","checkout.qrUrl":"Separate QR endpoint path regex (optional)","checkout.qrUrlHint":"If the page fetches the QR again from another endpoint after ordering, match that path here. The QR field in that endpoint response is replaced too.","checkout.amount":"Requested amount JSON field","checkout.order":"Order reference JSON field","checkout.channel":"Payment channel JSON field",
 "orders.amountHint":"VMQ order amount is what was sent to VMQ, before any matching adjustment. Origin amount due is the cashier quote, not proof of payment. A dash means not recorded.",
 "payment.adapterHintGeneric":"Generic JSON reads the captured response using your field mapping.",
 "payment.adapterHintXp":"XPAY reads an XPAY-style cashier response. It does not open or select the customer checkout.",
@@ -517,10 +517,10 @@ zh: {
 "orders.originDue":"原站应付金额",
 "orders.help":"金额怎么看？",
 "orders.helpBack":"返回支付订单",
-"checkout.mode":"顾客打开哪个收银台","checkout.legacy":"保持现有规则","checkout.origin":"原站收银台","checkout.vmq":"VMQ 收银台","checkout.qrPlaceholder":"data.qr_code",
+"checkout.mode":"顾客打开哪个收银台","checkout.legacy":"保持现有规则","checkout.origin":"原站收银台","checkout.vmq":"VMQ 收银台","checkout.qrPlaceholder":"data.qr_code","checkout.qrUrlPlaceholder":"^/api/v1/payment/orders/[^/]+/qr(?:[?#]|$)",
 "checkout.mappingHint":"从原站原始响应里取值，不受 JSON 脚本影响。VMQ 模式会替换付款链接；如果配置了二维码内容字段，也会一起替换，避免顾客页继续使用原站二维码。",
 "checkout.vmqHint":"金额字段要选原站确认的原始下单金额，不要选原站应付金额或被 JS 改过的显示金额。需开启站点支付并配置 VMQ 签名回调。此模式停用浏览器支付捕获。",
-"checkout.path":"下单 POST 接口的准确路径","checkout.link":"付款链接所在的 JSON 字段","checkout.qr":"二维码内容所在的 JSON 字段（可选）","checkout.qrHint":"如果原站页面从另一个响应字段直接生成二维码，也在这里填写该字段。","checkout.amount":"原始下单金额所在的 JSON 字段","checkout.order":"订单号所在的 JSON 字段","checkout.channel":"支付方式所在的 JSON 字段",
+"checkout.path":"下单 POST 接口的准确路径","checkout.link":"付款链接所在的 JSON 字段","checkout.qr":"二维码内容所在的 JSON 字段（可选）","checkout.qrHint":"如果原站页面从另一个响应字段直接生成二维码，也在这里填写该字段。","checkout.qrUrl":"单独取码接口的路径规则（可选）","checkout.qrUrlHint":"如果原站付款页下单后还会请求另一个接口拿二维码，就填那个接口的路径正则；这次响应里的二维码字段也会改指向 VMQ 收银台。","checkout.amount":"原始下单金额所在的 JSON 字段","checkout.order":"订单号所在的 JSON 字段","checkout.channel":"支付方式所在的 JSON 字段",
 "orders.amountHint":"VMQ 下单金额是提交给 VMQ 的金额，不含分单尾差。原站应付金额是收银台报价，不代表已经支付。横杠表示未记录。",
 "payment.adapterHintGeneric":"通用 JSON 按下方字段映射读取捕获到的响应。",
 "payment.adapterHintXp":"XPAY 用于读取 XPAY 风格的收银台响应，不决定顾客打开哪个收银台。",
@@ -772,7 +772,7 @@ const PLACEHOLDERS = {
   siteCaptchaWaitingMessage: 'captcha.waitingPlaceholder', siteCaptchaReadyMessage: 'captcha.readyPlaceholder',
   auditStatusFilter: 'audit.statusPlaceholder', auditMethodFilter: 'audit.methodPlaceholder', auditPathFilter: 'audit.pathPlaceholder',
   siteInterceptPattern: 'site.interceptPatternPlaceholder', siteInterceptCode: 'site.interceptCodePlaceholder',
-  sitePaymentRechargeRetryId: 'payment.rechargeRetryPlaceholder', siteCheckoutQr: 'checkout.qrPlaceholder'
+  sitePaymentRechargeRetryId: 'payment.rechargeRetryPlaceholder', siteCheckoutQr: 'checkout.qrPlaceholder', siteCheckoutQrUrl: 'checkout.qrUrlPlaceholder'
 };
 const HELP = {
 en: [
@@ -1352,7 +1352,7 @@ function loadPaymentForm(config = {}) {
   $('sitePaymentAdapter').value = adapter;
   const checkout = config.checkout || {};
   $('siteCheckoutMode').value = checkout.mode || 'legacy';
-  for (const [id, key] of Object.entries({Path:'path',Link:'link',Qr:'qr',Amount:'amount',Order:'order',Channel:'channel'})) $('siteCheckout'+id).value = checkout[key] || '';
+  for (const [id, key] of Object.entries({Path:'path',Link:'link',Qr:'qr',QrUrl:'qrUrl',Amount:'amount',Order:'order',Channel:'channel'})) $('siteCheckout'+id).value = checkout[key] || '';
   $('sitePaymentCapture').value = String(config.capture_enabled === true);
   $('sitePaymentPattern').value = config.capture_url_pattern || '^/api/v1/payment/orders(?:[?#]|$)';
   $('sitePaymentMatchMode').value = config.capture_match_mode || 'regex';
@@ -1537,7 +1537,7 @@ function collectPaymentForm() {
   return {
     enabled: $('sitePaymentEnabled').value === 'true',
     adapter: $('sitePaymentAdapter').value,
-    checkout: { mode:$('siteCheckoutMode').value || 'legacy', path:$('siteCheckoutPath').value.trim(), link:$('siteCheckoutLink').value.trim(), qr:$('siteCheckoutQr').value.trim(), amount:$('siteCheckoutAmount').value.trim(), order:$('siteCheckoutOrder').value.trim(), channel:$('siteCheckoutChannel').value.trim() },
+    checkout: { mode:$('siteCheckoutMode').value || 'legacy', path:$('siteCheckoutPath').value.trim(), link:$('siteCheckoutLink').value.trim(), qr:$('siteCheckoutQr').value.trim(), qrUrl:$('siteCheckoutQrUrl').value.trim(), amount:$('siteCheckoutAmount').value.trim(), order:$('siteCheckoutOrder').value.trim(), channel:$('siteCheckoutChannel').value.trim() },
     capture_enabled: $('sitePaymentCapture').value === 'true',
     capture_url_pattern: pattern,
     capture_match_mode: matchMode,

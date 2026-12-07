@@ -13,7 +13,7 @@ const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = 
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes } = require('./callback-routes');
-const { checkoutSecret, rewriteCheckout } = require('./site-checkout');
+const { checkoutSecret, rewriteCheckout, rewriteCheckoutQr } = require('./site-checkout');
 const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monitor');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
@@ -2025,6 +2025,25 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
         if (checkout.mode === 'vmq' && !config.payment.enabled) throw new Error('Site payment disabled');
         return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback));
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '$1[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
+    }
+    const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
+    const qrEndpointRequest = qrCheckoutMode && checkout.qrUrl &&
+      (() => { try { return new RegExp(checkout.qrUrl).test(parsed.pathname + parsed.search); } catch { return false; } })();
+    if (qrEndpointRequest && proxyRes.statusCode >= 200 && proxyRes.statusCode < 400) {
+      if (!/^(?:application\/json|application\/[^;]+\+json)\b/i.test(proxyRes.headers['content-type'] || '')) {
+        proxyRes.resume();
+        return res.status(502).json({ error: 'CHECKOUT_QR_JSON_REQUIRED' });
+      }
+      outHeaders['cache-control'] = 'no-store';
+      outHeaders['referrer-policy'] = 'no-referrer';
+      const pathPrefix = checkout.path.replace(/\/$/, '');
+      const orderId = parsed.pathname.startsWith(pathPrefix + '/')
+        ? parsed.pathname.slice(pathPrefix.length + 1).split(/[/?#]/)[0]
+        : '';
+      return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
+        if (!config.payment.enabled) throw new Error('Site payment disabled');
+        return rewriteCheckoutQr(raw, checkout, config.id, parsed.pathname + parsed.search, checkoutSecret(config.externalCallback), decodeURIComponent(orderId));
+      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '$1[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');
     }
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";

@@ -8,6 +8,7 @@ const CHANNELS = new Map([
 const MONEY = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/;
 const ORDER = /^[A-Za-z0-9_.:-]{1,128}$/;
 const TTL = 30 * 60 * 1000;
+const CHECKOUT_TICKETS = new Map();
 
 function normalizeCheckout(raw) {
   const source = raw || {};
@@ -17,21 +18,31 @@ function normalizeCheckout(raw) {
   if (mode === 'legacy') return fields;
   fields.path = String(source.path || '').trim();
   if (!/^\/(?!\/)[^?#\\\s]{1,239}$/.test(fields.path)) throw new Error('Cashier requires an exact upstream POST path');
-  for (const name of mode === 'vmq' ? ['link', 'amount', 'order', 'channel'] : ['link']) {
+  const field = name => {
     const value = String(source[name] || '').trim();
+    if (!value) return '';
     if (value.length > 200 || !/^[\w-]+(?:\.[\w-]+)*$/.test(value) || value.split('.').some(key => ['__proto__', 'constructor', 'prototype'].includes(key))) {
       throw new Error('Invalid cashier JSON field: ' + name);
     }
-    fields[name] = value;
-  }
-  if (mode === 'vmq' && source.qr) {
-    const value = String(source.qr).trim();
-    if (value.length > 200 || !/^[\w-]+(?:\.[\w-]+)*$/.test(value) || value.split('.').some(key => ['__proto__', 'constructor', 'prototype'].includes(key))) {
-      throw new Error('Invalid cashier QR JSON field');
+    return value;
+  };
+  fields.link = field('link');
+  if (!fields.link) throw new Error('Invalid cashier JSON field: link');
+  if (mode === 'vmq') {
+    for (const name of ['amount', 'order', 'channel']) {
+      fields[name] = field(name);
+      if (!fields[name]) throw new Error('Invalid cashier JSON field: ' + name);
     }
-    fields.qr = value;
+    if (source.qr !== undefined && source.qr !== '') fields.qr = field('qr');
+    const qrUrlSource = source.qrUrl ?? source.qr_url;
+    if (qrUrlSource !== undefined && qrUrlSource !== '') {
+      const value = String(qrUrlSource).trim();
+      if (value.length > 240) throw new Error('Invalid cashier QR endpoint path');
+      try { new RegExp(value); } catch { throw new Error('Invalid cashier QR endpoint regex'); }
+      fields.qrUrl = value;
+    }
+    if (new Set([fields.amount, fields.order, fields.channel, fields.link, ...(fields.qr ? [fields.qr] : [])]).size !== (fields.qr ? 5 : 4)) throw new Error('Cashier JSON fields must be distinct');
   }
-  if (mode === 'vmq' && new Set([fields.amount, fields.order, fields.channel, fields.link, ...(fields.qr ? [fields.qr] : [])]).size !== (fields.qr ? 5 : 4)) throw new Error('Cashier JSON fields must be distinct');
   return fields;
 }
 
@@ -61,33 +72,69 @@ function readCheckoutTicket(ticket, siteId, secret, now = Date.now()) {
   } catch { return null; }
 }
 
+function issueDestination(siteId, payId, raw, config, secret) {
+  const amount = config.amount ? resolveJsonTargets(raw, config.amount)[0]?.value : undefined;
+  const price = amount == null ? '' : String(amount);
+  const type = /wh?x|wechat|weixin/i.test(String(config.channel || '')) ? '1' : '2';
+  if (!ORDER.test(payId) || !MONEY.test(price) || Number(price) <= 0) throw new Error('Invalid cashier order data');
+  const ticket = issueCheckoutTicket(siteId, { pay_id: payId, price: Number(price).toFixed(2), type }, secret);
+  CHECKOUT_TICKETS.set(siteId + ':' + payId, { ticket, expires: Date.now() + TTL });
+  return '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+}
+
 function rewriteCheckout(rawText, render, config, siteId, secret) {
   const raw = JSON.parse(rawText);
   const field = name => resolveJsonTargets(raw, config[name])[0]?.value;
   const link = field('link');
   if (typeof link !== 'string' || !/^(?:https?:\/\/[^\s]+|\/(?!\/)[^\\\s]*)$/i.test(link)) throw new Error('Invalid origin cashier link');
   let destination = link;
-  if (config.mode === 'vmq') {
-    const order = field('order');
-    const amount = field('amount');
-    const price = typeof amount === 'string' || typeof amount === 'number' ? String(amount) : '';
-    const type = CHANNELS.get(String(field('channel') ?? '').toLowerCase());
-    if (typeof order !== 'string' || !ORDER.test(order) || !MONEY.test(price) || Number(price) <= 0 || !type) throw new Error('Invalid cashier order data');
-    const ticket = issueCheckoutTicket(siteId, { pay_id: order, price: Number(price).toFixed(2), type }, secret);
-    destination = '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
-  }
+  if (config.mode === 'vmq') destination = issueDestination(siteId, String(field('order') ?? ''), raw, config, secret);
   const output = JSON.parse(render(rawText));
   const target = resolveJsonTargets(output, config.link)[0];
   if (!target || !target.parent) throw new Error('Cashier link field removed by a response rule');
   target.parent[target.key] = destination;
   if (config.mode === 'vmq' && config.qr) {
-    const qrTarget = resolveJsonTargets(output, config.qr)[0];
-    if (!qrTarget || !qrTarget.parent || typeof qrTarget.value !== 'string') throw new Error('Cashier QR field is missing or is not a string');
     const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
     if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
-    qrTarget.parent[qrTarget.key] = publicOrigin + destination;
+    const qrPath = config.qr.split('.');
+    const qrTarget = resolveJsonTargets(output, config.qr)[0];
+    if (!qrTarget) {
+      const parent = resolveJsonTargets(output, qrPath.slice(0, -1).join('.'))[0]?.value;
+      if (!parent || typeof parent !== 'object') throw new Error('Cashier QR field is missing');
+      parent[qrPath.at(-1)] = publicOrigin + destination;
+    } else if (!qrTarget.parent) throw new Error('Cashier QR field is missing');
+    else qrTarget.parent[qrTarget.key] = publicOrigin + destination;
   }
   return JSON.stringify(output);
 }
 
-module.exports = { normalizeCheckout, checkoutSecret, readCheckoutTicket, rewriteCheckout };
+module.exports = { normalizeCheckout, checkoutSecret, readCheckoutTicket, rewriteCheckout, rewriteCheckoutQr };
+
+function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '') {
+  if (!secret || config.mode !== 'vmq' || !config.qr || !config.qrUrl) return rawText;
+  if (!new RegExp(config.qrUrl).test(url)) return rawText;
+  const output = JSON.parse(rawText);
+  const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
+  if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
+  const responseOrder = config.order ? resolveJsonTargets(output, config.order)[0]?.value : undefined;
+  const fallbackOrder = ['data.out_trade_no', 'data.order_id', 'data.orderId', 'out_trade_no', 'order_id', 'orderId']
+    .map(path => resolveJsonTargets(output, path)[0]?.value)
+    .find(value => /^[A-Za-z0-9_.:-]{1,128}$/.test(String(value ?? '')));
+  const payId = String(orderId || responseOrder || fallbackOrder || '').match(/^[A-Za-z0-9_.:-]{1,128}$/)?.[0] || '';
+  if (!payId) throw new Error('Cashier QR endpoint order id is missing');
+  const remembered = CHECKOUT_TICKETS.get(siteId + ':' + payId);
+  const ticket = remembered && remembered.expires > Date.now()
+    ? remembered.ticket
+    : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
+  const destination = publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  const qrPath = config.qr.split('.');
+  const targets = resolveJsonTargets(output, config.qr);
+  if (targets.length) {
+    for (const target of targets) target.parent[target.key] = destination;
+  } else {
+    const parent = resolveJsonTargets(output, qrPath.slice(0, -1).join('.'))[0]?.value;
+    if (!parent || typeof parent !== 'object') throw new Error('Cashier QR endpoint field is missing');
+    parent[qrPath.at(-1)] = destination;
+  }
+  return JSON.stringify(output);
+}

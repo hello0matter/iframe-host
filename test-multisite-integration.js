@@ -175,7 +175,8 @@ async function main() {
   upstreamOne = createTlsUpstream(upstreamOnePort, (request, rawResponse) => {
     lastUpstreamOneHeaders = request.headers;
     lastUpstreamOneUrl = request.url;
-    if (request.url === '/checkout-integration' && request.method === 'POST') return { status: 201, contentType: 'application/json', body: JSON.stringify({ data: { ref: 'integration-order', amount: '2.00', pay_amount: '2.02', channel: 'alipay', pay_url: 'https://cashier.example.test/pay' } }) };
+    if (request.url === '/checkout-integration' && request.method === 'POST') return { status: 201, contentType: 'application/json', body: JSON.stringify({ data: { ref: 'integration-order', amount: '2.00', pay_amount: '2.02', channel: 'alipay', pay_url: 'https://cashier.example.test/pay', qr_code: 'https://qr.alipay.com/origin-order' } }) };
+    if (request.url.startsWith('/checkout-integration-qr')) return { contentType: 'application/json', body: JSON.stringify({ data: { order_id: 17143, out_trade_no: 'integration-order', qr_code: 'https://qr.alipay.com/origin-qr-endpoint' } }) };
     if (request.url.startsWith('/v1/')) {
       if (['/v1/stream', '/v1/disconnect', '/v1/idle'].includes(request.url)) {
         rawResponse.writeHead(200, { 'content-type': 'text/event-stream', 'x-api-original': 'yes' });
@@ -274,7 +275,7 @@ async function main() {
   await listen(upstreamTwo.server, upstreamTwo.port);
   proxy = spawn(process.execPath, ["server.js"], {
     cwd: tmp,
-    env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0", CONFIG_FILE: configPath, VISITOR_DATA_FILE: visitorPath, AUDIT_LOG_DIR: auditPath, FALLBACK_CACHE_FILE: fallbackCachePath, UPSTREAM_TIMEOUT_MS: "100", IH_CALLBACK_VMQ_INTEGRATION_KEY: 'test-only-integration-key-not-production' },
+    env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0", CONFIG_FILE: configPath, VISITOR_DATA_FILE: visitorPath, AUDIT_LOG_DIR: auditPath, FALLBACK_CACHE_FILE: fallbackCachePath, UPSTREAM_TIMEOUT_MS: "100", IH_CALLBACK_VMQ_INTEGRATION_KEY: 'test-only-integration-key-not-production', IH_VMQ_CHECKOUT_ORIGIN: 'https://checkout.example.test' },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverOutput = "";
@@ -758,7 +759,7 @@ async function main() {
   assert.strictEqual(cleared.removed, 3);
   assert.strictEqual((await api("/api/sites/default/audit-logs", token)).total, 0);
 
-  const cashier = { mode: 'vmq', path: '/checkout-integration', link: 'data.pay_url', amount: 'data.amount', order: 'data.ref', channel: 'data.channel' };
+  const cashier = { mode: 'vmq', path: '/checkout-integration', link: 'data.pay_url', amount: 'data.amount', order: 'data.ref', channel: 'data.channel', qr: 'data.qr_code', qr_url: '^/checkout-integration-qr' };
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({
     payment: { enabled: true, checkout: cashier }, external_callback: { vmq_enabled: true, vmq_key_env: 'IH_CALLBACK_VMQ_INTEGRATION_KEY' },
     response_rules: [{ enabled: true, url_pattern: '^/checkout-integration$', match_mode: 'regex', direction: 'response', target: 'json', key: 'data.amount', code: 'return "2.40";' }],
@@ -772,6 +773,13 @@ async function main() {
   assert.strictEqual(require('./site-checkout').readCheckoutTicket(ticket, 'default', 'test-only-integration-key-not-production').price, '2.00');
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: { ...cashier, mode: 'origin' } } }) });
   assert.strictEqual((await cashierPost()).json.data.pay_url, 'https://cashier.example.test/pay');
+  await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: cashier } }) });
+  const qrRequest = await request(`http://127.0.0.1:${proxyPort}/one/checkout-integration-qr/17143`);
+  assert.strictEqual(qrRequest.response.status, 200);
+  assert.match(qrRequest.json.data.qr_code, /^https:\/\/checkout\.example\.test\/__ih\/vmq\/checkout\/default\?ticket=/);
+  assert.doesNotMatch(qrRequest.json.data.qr_code, /alipay\.com/);
+  assert.strictEqual(require('./site-checkout').readCheckoutTicket(new URL(qrRequest.json.data.qr_code).searchParams.get('ticket'), 'default', 'test-only-integration-key-not-production').pay_id, 'integration-order');
+  await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: { ...cashier, mode: 'origin' } } }) });
 
   await api("/api/sites/default", token, { method: "PUT", body: JSON.stringify({ target_url: "https://127.0.0.1:1/" }) });
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ api_proxy: { enabled: true, path_prefixes: ['/cached'] } }) });
