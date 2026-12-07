@@ -7,7 +7,7 @@ const CHANNELS = new Map([
 ]);
 const MONEY = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/;
 const ORDER = /^[A-Za-z0-9_.:-]{1,128}$/;
-const TTL = 5 * 60 * 1000;
+const TTL = 30 * 60 * 1000;
 
 function normalizeCheckout(raw) {
   const source = raw || {};

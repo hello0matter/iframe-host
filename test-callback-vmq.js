@@ -189,7 +189,15 @@ async function main() {
     const signedLink = new URL(converted.data.pay_url, publicUrl);
     const ticket = signedLink.searchParams.get('ticket');
     assert.equal(readCheckoutTicket(ticket, 'other', key), null);
-    assert.equal(readCheckoutTicket(ticket, site.id, key, Date.now()+600000), null);
+    assert.equal(readCheckoutTicket(ticket, site.id, key, Date.now()+31*60*1000), null);
+    const expiredLink = new URL(signedLink);
+    expiredLink.searchParams.set('ticket', ticket.slice(0, -1) + (ticket.endsWith('a') ? 'b' : 'a'));
+    const expired = await fetch(expiredLink,{headers:{'accept-language':'zh-CN'}});
+    assert.equal(expired.status,400);
+    assert.match(await expired.text(),/付款链接已过期/);
+    const expiredEnglish = await fetch(expiredLink,{headers:{'accept-language':'en'}});
+    assert.equal(expiredEnglish.status,400);
+    assert.match(await expiredEnglish.text(),/Payment links are valid for 30 minutes/);
     signedLink.searchParams.set('ticket', (ticket[0] === 'a' ? 'b' : 'a') + ticket.slice(1));
     assert.equal((await fetch(signedLink,{redirect:'manual'})).status,400);
     signedLink.searchParams.set('ticket', ticket);

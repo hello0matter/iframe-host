@@ -4,6 +4,27 @@ const { createHmac, randomBytes } = require('node:crypto');
 const { CallbackError } = require('./callback-service');
 const { checkoutSecret, readCheckoutTicket } = require('./site-checkout');
 
+function checkoutHtml(lang, title, detail) {
+  const esc = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(title) + '</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f6f8;color:#20242c;font:16px/1.65 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}main{box-sizing:border-box;max-width:460px;width:calc(100% - 32px);padding:28px;background:#fff;border:1px solid #e1e4e8;border-radius:14px;box-shadow:0 8px 28px #0000000d}h1{margin:0 0 12px;font-size:21px}p{margin:0;color:#5b6472}</style></head><body><main><h1>' + esc(title) + '</h1><p>' + detail + '</p></main></body></html>';
+}
+
+function checkoutErrorPage(req, res, error) {
+  if (!(error instanceof CallbackError) || error.message !== 'VMQ_CHECKOUT_TICKET_INVALID') return false;
+  const chinese = (req.query?.lang || String(req.headers['accept-language'] || '').split(',')[0]).toLowerCase().startsWith('zh');
+  const title = chinese ? '付款链接已过期' : 'This payment link has expired';
+  const detail = chinese
+    ? '付款链接只在发起充值后的 30 分钟内有效。请回到原网站，关闭旧付款窗口并重新点击充值；不要继续扫描旧二维码。'
+    : 'Payment links are valid for 30 minutes after checkout starts. Return to the original site, close the old payment window and start the recharge again. Do not scan the old QR code.';
+  res.status(error.status);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  res.type('html').send(checkoutHtml(chinese ? 'zh-CN' : 'en', title, detail));
+  return true;
+}
+
 function checkoutOrigin(value, allowLoopback = false) {
   try {
     const url = new URL(value);
@@ -204,6 +225,7 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, pa
   app.use(adminBase + '/api/callbacks',router);
   app.use((error,req,res,next) => {
     if (!req.path.startsWith('/__ih/callback/') && !req.path.startsWith('/__ih/vmq/') && !req.path.startsWith(adminBase + '/api/callbacks')) return next(error);
+    if (checkoutErrorPage(req, res, error)) return;
     const status = error instanceof CallbackError ? error.status : error.type === 'entity.too.large' ? 413 : error instanceof SyntaxError ? 400 : 500;
     res.status(status).json({ error: error instanceof CallbackError ? error.message : status === 413 ? 'CALLBACK_DATA_TOO_LARGE' : 'CALLBACK_REQUEST_FAILED', message: error instanceof CallbackError ? error.message : 'CALLBACK_REQUEST_FAILED' });
   });
