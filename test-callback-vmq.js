@@ -216,6 +216,13 @@ async function main() {
     assert.match(qrRewritten.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
     assert.doesNotMatch(qrRewritten.data.qr_code, /qr\.alipay\.com/);
     assert.equal(readCheckoutTicket(new URL(qrRewritten.data.qr_code).searchParams.get('ticket'), site.id, key).pay_id, '17143');
+    const aliasOrder = JSON.stringify({ data:{ ref:'sub2_orders_17144', order_id:17144, amount:'2.00', pay_amount:'2.02', channel:'simplehub_alipay', pay_url:'https://origin.example.test/pay' } });
+    rewriteCheckout(aliasOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key);
+    const aliasQrEndpoint = JSON.stringify({ code:0, data:{ order_id:17144, pay_amount:2.02, qr_code:'https://qr.alipay.com/2m611470u7ertj82lsoqc26' } });
+    const aliasRewritten = JSON.parse(rewriteCheckoutQr(aliasQrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17144/simplehub-qr?timezone=Asia%2FShanghai', key, '17144'));
+    const aliasTicket = readCheckoutTicket(new URL(aliasRewritten.data.qr_code).searchParams.get('ticket'), site.id, key);
+    assert.equal(aliasTicket.pay_id, 'sub2_orders_17144');
+    assert.equal(aliasTicket.price, '2.00');
     assert.equal(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/orders', key, '17143'), qrEndpoint);
     site.payment.checkout = originMode;
     assert.equal((await fetch(signedLink,{redirect:'manual'})).status,404);

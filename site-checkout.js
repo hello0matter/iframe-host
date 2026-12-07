@@ -78,7 +78,12 @@ function issueDestination(siteId, payId, raw, config, secret) {
   const type = /wh?x|wechat|weixin/i.test(String(config.channel || '')) ? '1' : '2';
   if (!ORDER.test(payId) || !MONEY.test(price) || Number(price) <= 0) throw new Error('Invalid cashier order data');
   const ticket = issueCheckoutTicket(siteId, { pay_id: payId, price: Number(price).toFixed(2), type }, secret);
-  CHECKOUT_TICKETS.set(siteId + ':' + payId, { ticket, expires: Date.now() + TTL });
+  const expires = Date.now() + TTL;
+  CHECKOUT_TICKETS.set(siteId + ':' + payId, { ticket, expires });
+  for (const path of ['data.order_id', 'data.orderId', 'data.id', 'order_id', 'orderId', 'id']) {
+    const alias = String(resolveJsonTargets(raw, path)[0]?.value ?? '');
+    if (ORDER.test(alias) && alias !== payId) CHECKOUT_TICKETS.set(siteId + ':' + alias, { ticket, expires });
+  }
   return '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
 }
 
@@ -120,10 +125,15 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '') {
   const fallbackOrder = ['data.out_trade_no', 'data.order_id', 'data.orderId', 'out_trade_no', 'order_id', 'orderId']
     .map(path => resolveJsonTargets(output, path)[0]?.value)
     .find(value => /^[A-Za-z0-9_.:-]{1,128}$/.test(String(value ?? '')));
-  const payId = String(orderId || responseOrder || fallbackOrder || '').match(/^[A-Za-z0-9_.:-]{1,128}$/)?.[0] || '';
+  const candidates = [orderId, responseOrder, fallbackOrder]
+    .map(value => String(value ?? '').match(/^[A-Za-z0-9_.:-]{1,128}$/)?.[0] || '')
+    .filter(Boolean);
+  const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  const remembered = CHECKOUT_TICKETS.get(siteId + ':' + payId);
-  const ticket = remembered && remembered.expires > Date.now()
+  const remembered = candidates
+    .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
+    .find(entry => entry && entry.expires > Date.now());
+  const ticket = remembered
     ? remembered.ticket
     : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
   const destination = publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
