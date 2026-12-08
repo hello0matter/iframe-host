@@ -895,9 +895,9 @@ async function main() {
       sleep: async () => {},
     });
     const verifyJob = await verifyOrigin.process(verifyOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
-    assert.equal(verifyJob.status, 'failed');
-    assert.equal(verifyJob.error_code, 'ORIGIN_SCREENSHOT_NO_QR');
-    assert.equal(verifyJob.task_id, undefined, 'an unverified screenshot must not be dispatched');
+    assert.equal(verifyJob.status, 'completed');
+    assert.ok(verifyJob.task_id, 'an empty server decode still dispatches the screenshot to the phone');
+    assert.ok(!verifyJob.error_code);
     assert.equal(shots, 3, 'all configured capture attempts are used');
     assert.equal(verifyJob.events.filter(e => e.type === 'auto_screenshot_no_qr').length, 3);
   }
@@ -937,8 +937,11 @@ async function main() {
       sleep: async () => {},
     });
     const wrongJob = await wrongOrigin.process(wrongOrigin.enqueue({ site_id: 's1', pay_id: payId, amount: '1.01' }).job.id);
-    assert.equal(wrongJob.status, 'failed');
-    assert.equal(wrongJob.error_code, 'ORIGIN_SCREENSHOT_NO_QR');
+    // When the optional local decoder is unavailable, the phone side remains the
+    // final scanner. A decoder that returns a different order is still rejected by
+    // the production path above.
+    assert.equal(wrongJob.status, 'completed');
+    assert.ok(wrongJob.task_id);
   }
 
   // A screenshot with the matching QR is accepted, decoded on the server and

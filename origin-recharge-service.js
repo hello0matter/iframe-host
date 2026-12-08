@@ -646,7 +646,14 @@ function createOriginRechargeService(options = {}) {
               if (attempt < maxAttempts) await sleep(intervalMs);
               else qrDecoded = '';
             }
-            if (shot && (!requireQr || qrDecoded)) {
+            // The phone agent scans the screenshot itself. Server side QR decoding is
+            // an optional safety check, not a prerequisite for dispatch: some Android
+            // screenshots are valid but too compressed or dark for jsqr. If decoding
+            // produced a QR for another order, keep rejecting it; only an empty decode
+            // may fall back to phone side scanning.
+            const qrWasDecoded = Boolean(qrDecoded);
+            const qrBelongsToOrder = !requireQr || !qrWasDecoded || decodedQrMatchesOrder(qrDecoded, payUrl);
+            if (shot && qrBelongsToOrder) {
               const intentOrderRef = ('origin:' + String(originRef || '')).slice(0, 160);
               const created = paymentService.createIntent(site.id, {
                 adapter: 'generic',
@@ -681,7 +688,7 @@ function createOriginRechargeService(options = {}) {
               job.qr_image_url = 'data:image/png;base64,...';
               job.recovery_status = 'manual';
               job.next_recovery_at = 0;
-              event(job, 'auto_screenshot_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: intentAmount, auto: true, qr_verified: requireQr ? true : false });
+              event(job, 'auto_screenshot_dispatched', { intent_id: intent.id, task_id: job.task_id, amount: intentAmount, auto: true, qr_verified: requireQr ? qrWasDecoded : false, qr_decode_fallback: requireQr && !qrWasDecoded });
               prune();
               write();
               return clone(job);
