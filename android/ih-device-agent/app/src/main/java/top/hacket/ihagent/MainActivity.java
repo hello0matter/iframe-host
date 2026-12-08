@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
         });
         toggleService.setOnClickListener(view -> toggle());
         rootSetup.setOnClickListener(view -> runRootSetup());
+        findViewById(R.id.testWake).setOnClickListener(view -> testWake());
         findViewById(R.id.openAccessibility).setOnClickListener(view ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         findViewById(R.id.ignoreBattery).setOnClickListener(view -> requestIgnoreBattery());
@@ -172,6 +173,16 @@ public class MainActivity extends Activity {
             });
             AgentLog.add("Root 一键授权: " + report.replace("\n", " | "));
         }, "ih-root-setup").start();
+    }
+
+    private void testWake() {
+        AgentConfig config = collect();
+        toast("正在测试唤醒/解锁…");
+        new Thread(() -> {
+            String report = RootHelper.wakeForPayment(config.unlockPin);
+            AgentLog.add("测试唤醒: " + report);
+            handler.post(() -> toast(report));
+        }, "ih-test-wake").start();
     }
 
     private void requestIgnoreBattery() {
