@@ -223,12 +223,13 @@ async function main() {
     const aliasTicket = readCheckoutTicket(new URL(aliasRewritten.data.qr_code).searchParams.get('ticket'), site.id, key);
     assert.equal(aliasTicket.pay_id, 'sub2_orders_17144');
     assert.equal(aliasTicket.price, '2.00');
-    // A pre-created VMQ order supplies the payable QR; the signed checkout link stays as the fallback.
+    // VMQ mode always exposes the signed cashier in both fields; the origin's
+    // native QR must not bypass the VMQ callback flow.
     const payableQr = JSON.parse(rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key, { qrContent:'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
-    assert.equal(payableQr.data.qr_code, 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1');
-    assert.match(payableQr.data.pay_url, /^\/__ih\/vmq\/checkout\/demo\?ticket=/);
-    const payableQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: payId => payId === 'sub2_orders_17143' ? 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' : '' }));
-    assert.equal(payableQrEndpoint.data.qr_code, 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1');
+    assert.match(payableQr.data.qr_code, /^\/__ih\/vmq\/checkout\/demo\?ticket=/);
+    assert.equal(payableQr.data.qr_code, payableQr.data.pay_url);
+    const payableQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: () => 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
+    assert.match(payableQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
     const fallbackQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: () => '' }));
     assert.match(fallbackQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
     assert.equal(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/orders', key, '17143'), qrEndpoint);
@@ -247,3 +248,4 @@ async function main() {
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
+
