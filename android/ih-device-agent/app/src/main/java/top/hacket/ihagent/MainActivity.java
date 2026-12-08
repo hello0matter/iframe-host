@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
     private EditText pairingInput;
     private CheckBox autoConfirm;
     private CheckBox rootMode;
+    private CheckBox stayAwake;
     private EditText unlockPin;
     private Button rootSetup;
     private Button toggleService;
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
             status.setText(AgentService.lastStatus
                     + "\n无障碍自动确认: " + (isAccessibilityEnabled() ? "已开启" : "未开启")
                     + "\n" + RootHelper.statusLine()
+                    + "\n常亮: " + (stayAwake != null && stayAwake.isChecked() ? "已开启" : "已关闭")
                     + "\n设备: " + Build.MANUFACTURER + " " + Build.MODEL);
             logView.setText(AgentLog.dump());
             toggleService.setText(AgentService.running ? "停止" : "启动");
@@ -60,6 +62,7 @@ public class MainActivity extends Activity {
         pairingInput = findViewById(R.id.pairingInput);
         autoConfirm = findViewById(R.id.autoConfirm);
         rootMode = findViewById(R.id.rootMode);
+        stayAwake = findViewById(R.id.stayAwake);
         unlockPin = findViewById(R.id.unlockPin);
         rootSetup = findViewById(R.id.rootSetup);
         toggleService = findViewById(R.id.toggleService);
@@ -74,6 +77,7 @@ public class MainActivity extends Activity {
         adbSerial.setText(config.adbSerial);
         autoConfirm.setChecked(config.autoConfirm);
         rootMode.setChecked(config.rootMode);
+        stayAwake.setChecked(config.stayAwake);
         unlockPin.setText(config.unlockPin);
 
         findViewById(R.id.applyPairing).setOnClickListener(view -> applyPairing());
@@ -88,6 +92,7 @@ public class MainActivity extends Activity {
         toggleService.setOnClickListener(view -> toggle());
         rootSetup.setOnClickListener(view -> runRootSetup());
         findViewById(R.id.testWake).setOnClickListener(view -> testWake());
+        findViewById(R.id.applyStayAwake).setOnClickListener(view -> applyStayAwake());
         findViewById(R.id.openAccessibility).setOnClickListener(view ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         findViewById(R.id.ignoreBattery).setOnClickListener(view -> requestIgnoreBattery());
@@ -151,6 +156,7 @@ public class MainActivity extends Activity {
         config.adbSerial = adbSerial.getText().toString().trim();
         config.autoConfirm = autoConfirm.isChecked();
         config.rootMode = rootMode.isChecked();
+        config.stayAwake = stayAwake.isChecked();
         config.unlockPin = unlockPin.getText().toString().trim();
         config.save(this);
         return config;
@@ -173,6 +179,16 @@ public class MainActivity extends Activity {
             });
             AgentLog.add("Root 一键授权: " + report.replace("\n", " | "));
         }, "ih-root-setup").start();
+    }
+
+    private void applyStayAwake() {
+        AgentConfig config = collect();
+        toast("正在应用常亮设置…");
+        new Thread(() -> {
+            String report = RootHelper.applyStayAwake(config.stayAwake);
+            AgentLog.add("常亮设置: " + report);
+            handler.post(() -> toast(report));
+        }, "ih-stay-awake").start();
     }
 
     private void testWake() {

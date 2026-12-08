@@ -307,6 +307,38 @@ public final class RootHelper {
         return "唤醒屏幕: 已点亮并自动解锁";
     }
 
+    /**
+     * Keep a dedicated payment phone awake.
+     *
+     * <p>A dozing phone drops Wi-Fi (which kills the FRP/ADB tunnel) and re-arms
+     * its secure keyguard, so every payment task fails while the screen is off.
+     * With root we can raise the screen timeout to the system maximum, keep the
+     * display on while charging, keep Wi-Fi awake, and ask the system to drop
+     * the keyguard. The keyguard part only takes effect when the phone has no
+     * PIN/pattern/password; a secure credential always wins and is never
+     * bypassed here.</p>
+     */
+    public static String applyStayAwake(boolean enabled) {
+        if (!isRootAvailable()) return "常亮: Root 不可用";
+        if (!enabled) {
+            sh("settings put system screen_off_timeout 600000", 8);
+            sh("settings put global stay_on_while_plugged_in 0", 8);
+            sh("svc power stayon false", 8);
+            return "常亮: 已关闭";
+        }
+        sh("settings put system screen_off_timeout 2147483647", 8);
+        sh("settings put global stay_on_while_plugged_in 7", 8);
+        sh("svc power stayon true", 8);
+        sh("settings put global wifi_sleep_policy 2", 8);
+        // Harmless when a secure credential exists: the system refuses.
+        sh("locksettings set-disabled true", 8);
+        ShellResult disabled = sh("locksettings get-disabled", 8);
+        if (disabled.output.contains("true")) {
+            return "常亮: 已开启（免锁屏已生效）";
+        }
+        return "常亮: 已开启（锁屏仍有密码/图案，系统不允许免锁；重启后手动解锁一次即可一直亮屏）";
+    }
+
     private static void ensureInteractive() {
         ShellResult power = sh("dumpsys power | grep -m1 mWakefulness=", 6);
         if (power.output.contains("Asleep") || power.output.contains("Dozing")) {

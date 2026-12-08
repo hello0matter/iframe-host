@@ -140,12 +140,20 @@
             android:text="Root 模式（自动授权 + 点击兜底，仍需勾选上面的自动确认）"
             android:textSize="13sp" />
 
+        <CheckBox
+            android:id="@+id/stayAwake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="保持屏幕常亮（Root，推荐专用机开启；防止熄屏后掉网、重新锁屏）"
+            android:textSize="13sp" />
+
         <EditText
             android:id="@+id/unlockPin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:hint="锁屏数字密码（可选，只存本机，用于任务到达时自动解锁）"
+            android:hint="锁屏数字密码（PIN，可选；图案锁请先在系统设置里改成 PIN 或无锁屏）"
             android:inputType="numberPassword"
             android:textSize="13sp" />
 
@@ -160,6 +168,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="测试唤醒/解锁（不发付款）" />
+
+        <Button
+            android:id="@+id/applyStayAwake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="立即应用常亮 / 免锁屏" />
 
         <Button
             android:id="@+id/writeBootScript"

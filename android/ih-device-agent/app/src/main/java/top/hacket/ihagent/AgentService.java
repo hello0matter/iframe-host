@@ -41,6 +41,7 @@ public class AgentService extends Service {
     private OkHttpClient http;
     private AgentConfig config;
     private PowerManager.WakeLock screenLock;
+    private long lastStayAwakeAt = 0L;
 
     public static void start(Context context) {
         Intent intent = new Intent(context, AgentService.class).setAction(ACTION_START);
@@ -89,6 +90,13 @@ public class AgentService extends Service {
         new Thread(() -> AgentLog.add(RootHelper.installBootScriptIfNeeded(getApplicationContext())),
                 "ih-boot-script").start();
         if (config.rootMode) {
+            final AgentConfig active = config;
+            new Thread(() -> {
+                AgentLog.add(RootHelper.applyStayAwake(active.stayAwake));
+                lastStayAwakeAt = System.currentTimeMillis();
+            }, "ih-stay-awake").start();
+        }
+        if (config.rootMode) {
             new Thread(() -> {
                 String report = RootHelper.ensureSetup(this);
                 AgentLog.add("Root 初始化: " + report.replace("\n", " | "));
@@ -132,6 +140,14 @@ public class AgentService extends Service {
                 lock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ih-agent:poll");
                 lock.setReferenceCounted(false);
                 lock.acquire(20000);
+            }
+            // Re-assert the screen timeout every few minutes: a reboot, a
+            // system update or a user toggling the display can reset it.
+            long now = System.currentTimeMillis();
+            if (config != null && config.rootMode && config.stayAwake && now - lastStayAwakeAt > 300000L) {
+                lastStayAwakeAt = now;
+                String report = RootHelper.applyStayAwake(true);
+                if (report.contains("Root 不可用")) AgentLog.add(report);
             }
             pollOnce();
         } catch (Exception error) {

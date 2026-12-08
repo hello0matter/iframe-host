@@ -83,9 +83,42 @@ function serialize(task) {
   return run;
 }
 
+async function deviceState(serial) {
+  try {
+    const out = await adbRaw(['devices'], 10000);
+    for (const line of String(out || '').split(/\r?\n/)) {
+      const match = /^(\S+)\s+(\S+)$/.exec(line.trim());
+      if (match && match[1] === serial) return match[2];
+    }
+  } catch {}
+  return '';
+}
+
+// The phone reaches us through an FRP tunnel that flaps when the phone dozes or
+// switches Wi-Fi. `adb connect` alone is not enough: a stale "offline" entry
+// keeps failing until it is dropped, so disconnect first and wait for the
+// tunnel to come back before running the real command.
 async function ensureConnected(serial) {
   await adbRaw(['start-server'], 15000).catch(() => {});
-  if (serial && serial.includes(':')) await adbRaw(['connect', serial], 15000).catch(() => {});
+  if (!serial || !serial.includes(':')) return;
+  if (await deviceState(serial) === 'device') return;
+  await adbRaw(['disconnect', serial], 10000).catch(() => {});
+  await adbRaw(['connect', serial], 15000).catch(() => {});
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await sleep(1000);
+    if (await deviceState(serial) === 'device') return;
+    if (attempt === 3) await adbRaw(['connect', serial], 15000).catch(() => {});
+  }
+  throw new Error('ADB_TUNNEL_OFFLINE: ' + serial + ' 未连接（手机熄屏/掉网或 frp 未连上）');
+}
+
+async function keyguardShowing(serial) {
+  try {
+    const out = await adb(serial, ['shell', "dumpsys window 2>/dev/null | grep mCurrentFocus"], 8000);
+    return /Bouncer|Keyguard|NotificationShade/.test(String(out || ''));
+  } catch {
+    return false;
+  }
 }
 
 async function screenSize(serial) {
@@ -98,9 +131,25 @@ async function screenSize(serial) {
 }
 
 async function capture(serial, url, tap) {
+  try {
+    return await captureOnce(serial, url, tap);
+  } catch (error) {
+    const message = String((error && error.message) || error);
+    if (!/device offline|device not found|no devices|closed|ADB_TUNNEL_OFFLINE/i.test(message)) throw error;
+    log('adb dropped mid-shot, reconnecting: ' + message);
+    await ensureConnected(serial);
+    return captureOnce(serial, url, tap);
+  }
+}
+
+async function captureOnce(serial, url, tap) {
   await ensureConnected(serial);
   await adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 10000).catch(() => {});
   await adb(serial, ['shell', 'wm', 'dismiss-keyguard'], 10000).catch(() => {});
+  await sleep(600);
+  if (await keyguardShowing(serial)) {
+    throw new Error('PHONE_LOCKED: 手机仍在锁屏，无法打开支付页/截图；请在 IH 支付助手里开启常亮并解锁一次');
+  }
   await adb(serial, ['shell', 'am start -a android.intent.action.VIEW -d ' + shellQuote(url)], 20000);
   await sleep(WAIT_MS);
   // Optional follow-up tap (fractions of the screen, 0..1) so a multi-step page

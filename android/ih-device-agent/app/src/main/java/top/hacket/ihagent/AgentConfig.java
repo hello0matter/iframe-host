@@ -24,6 +24,11 @@ public final class AgentConfig {
     // never leaves this phone; the agent uses it only to dismiss a numeric
     // keyguard when a payment task arrives.
     public String unlockPin = "";
+    // Keep a dedicated payment phone awake. Dozing drops Wi-Fi (the ADB tunnel
+    // dies) and re-arms the secure keyguard, so the agent extends the screen
+    // timeout and asks the system to drop the keyguard when it has no
+    // credential. Applied with root on start and refreshed every few minutes.
+    public boolean stayAwake = true;
     // Optional local fallback for the payment password. Normally the server
     // sends auto_pay in each task payload; these are used only when the server
     // omits it, so the agent can still work when configured on the phone.
@@ -53,6 +58,7 @@ public final class AgentConfig {
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
         config.rootMode = prefs.getBoolean("root_mode", false);
         config.unlockPin = prefs.getString("unlock_pin", "");
+        config.stayAwake = prefs.getBoolean("stay_awake", true);
         config.payPassword = prefs.getString("pay_password", "");
         config.payBoxX1 = prefs.getString("pay_box_x1", "");
         config.payBoxY1 = prefs.getString("pay_box_y1", "");
@@ -75,6 +81,7 @@ public final class AgentConfig {
                 .putBoolean("auto_confirm", autoConfirm)
                 .putBoolean("root_mode", rootMode)
                 .putString("unlock_pin", unlockPin)
+                .putBoolean("stay_awake", stayAwake)
                 .putString("pay_password", payPassword)
                 .putString("pay_box_x1", payBoxX1)
                 .putString("pay_box_y1", payBoxY1)
