@@ -227,7 +227,7 @@ async function main() {
     const payableQr = JSON.parse(rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key, { qrContent:'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
     assert.equal(payableQr.data.qr_code, 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1');
     assert.match(payableQr.data.pay_url, /^\/__ih\/vmq\/checkout\/demo\?ticket=/);
-    const payableQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: payId => payId === '17143' ? 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' : '' }));
+    const payableQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: payId => payId === 'sub2_orders_17143' ? 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' : '' }));
     assert.equal(payableQrEndpoint.data.qr_code, 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1');
     const fallbackQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: () => '' }));
     assert.match(fallbackQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);

@@ -143,7 +143,13 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
     .filter(Boolean);
   const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  let destination = typeof options.qrContentFor === 'function' ? String(options.qrContentFor(payId) || '') : '';
+  let destination = '';
+  if (typeof options.qrContentFor === 'function') {
+    for (const candidate of candidates) {
+      const value = String(options.qrContentFor(candidate) || '');
+      if (value) { destination = value; break; }
+    }
+  }
   if (!destination) {
     const remembered = candidates
       .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
