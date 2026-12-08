@@ -1020,8 +1020,14 @@ function createOriginRechargeService(options = {}) {
     if (job.status === 'failed') return true;
     const task = jobTask(job);
     // Once the QR has been shown to the phone, a second origin order could be
-    // paid twice. Such jobs must be retried manually, never by the monitor.
-    if (task && ['opened', 'user_confirmed', 'notification_seen'].includes(task.status)) return false;
+    // paid twice. Only the origin's own terminal state proves that the old
+    // order can no longer be paid; then a bounded fresh-order retry is safe.
+    if (task && ['opened', 'user_confirmed', 'notification_seen'].includes(task.status)) {
+      const originTerminal = ['EXPIRED', 'CLOSED', 'CANCELLED', 'CANCELED']
+        .includes(String(job.origin_status || '').toUpperCase());
+      if (!originTerminal) return false;
+      if (Number(job.expired_redrives || 0) >= EXPIRED_REDRIVE_MAX) return false;
+    }
     // Fast-fail retry: the phone reported the task failed (e.g. the cashier
     // page never produced a scannable QR). Nothing was paid, so we may retry
     // the same origin order right away instead of waiting for it to expire.
@@ -1050,6 +1056,10 @@ function createOriginRechargeService(options = {}) {
   // Fast fail is bounded: after a few attempts, let the normal expiry/timeout
   // path take over so we do not hammer the cashier page forever.
   const FASTFAIL_MAX_ATTEMPTS = 5;
+  // If the phone opened the payment page but the origin order expired unpaid,
+  // the old QR can never be paid. Recreate it a few times, then stop and leave
+  // the job for a human instead of creating an endless stream of orders.
+  const EXPIRED_REDRIVE_MAX = 3;
   function shouldFastFailRetry(job, at) {
     // Count re-pushes of the same origin order separately from the normal
     // recovery budget: sharing one counter would exhaust a healthy fast-retry
@@ -1130,7 +1140,17 @@ function createOriginRechargeService(options = {}) {
         job.next_recovery_at = 0;
         job.recovery_status = 'running';
         event(job, 'recovery_started', { attempt: job.recovery_attempts, fast_fail: fastFail });
-        if (shouldResetForFresh(job, at)) resetForFresh(job);
+        const staleTask = jobTask(job);
+        const staleOpened = staleTask
+          && ['opened', 'user_confirmed', 'notification_seen'].includes(staleTask.status)
+          && ['EXPIRED', 'CLOSED', 'CANCELLED', 'CANCELED'].includes(String(job.origin_status || '').toUpperCase());
+        if (shouldResetForFresh(job, at)) {
+          if (staleOpened) {
+            job.expired_redrives = Number(job.expired_redrives || 0) + 1;
+            event(job, 'expired_order_redrive', { attempt: job.expired_redrives, origin_status: job.origin_status });
+          }
+          resetForFresh(job);
+        }
         else {
           // Never re-open a cashier that has already been paid: the origin site
           // does not notify us, so ask before re-dispatching the same order.

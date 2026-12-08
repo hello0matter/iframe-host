@@ -333,6 +333,60 @@ async function main() {
   });
   assert.equal(await eligibilityOrigin.recoverDue(5), 0);
 
+  // The phone opened the payment page, but the origin order expired unpaid.
+  // The old QR can never be paid, so the monitor may safely create a fresh
+  // order; the redrive counter bounds how often that can happen.
+  const redriveClock = Date.now();
+  const redriveFile = path.join(tmp, 'redrive-state.json');
+  const redriveJob = {
+    id: 'expired-opened', site_id: 's1', pay_id: 'OLD-EXPIRED-OPENED', amount: '1.00',
+    auto_recovery: true, status: 'completed', intent_id: 'i-old', task_id: 't-old',
+    origin_order_ref: 'sub2_OLD', origin_order_id: '9000', pay_url: 'https://origin.test/pay/old',
+    origin_status: 'EXPIRED', expires_at: new Date(redriveClock - 1000).toISOString(),
+    recovery_status: 'succeeded', next_recovery_at: 0, expired_redrives: 0,
+    created_at: new Date(redriveClock - 60000).toISOString(),
+    updated_at: new Date(redriveClock - 60000).toISOString(),
+  };
+  fs.writeFileSync(redriveFile, JSON.stringify({ version: 1, tokens: {}, jobs: [redriveJob] }, null, 2));
+  const redriveStub = {
+    getIntent: id => ({ id, status: 'dispatched', expires_at: new Date(redriveClock - 1000).toISOString() }),
+    getTask: id => ({ id, status: 'opened', device_id: 'phone-1' }),
+    devices: () => [{ id: 'phone-1', last_seen_at: new Date(redriveClock).toISOString() }],
+    cancelIntent: () => {},
+    createIntent: (siteId, input) => ({ intent: { id: 'new-intent', status: 'normalized', ...input } }),
+    dispatchIntent: (id) => ({ id, status: 'dispatched', task_id: 'new-task' }),
+  };
+  const redriveOrigin = createOriginRechargeService({
+    stateFile: redriveFile,
+    getSites: () => [site],
+    paymentService: redriveStub,
+    now: () => redriveClock,
+    env: { IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+  });
+  const redriveOrdersBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  assert.equal(await redriveOrigin.recoverDue(5), 1);
+  const redriven = redriveOrigin.list('s1').find(job => job.id === 'expired-opened');
+  assert.equal(redriven.status, 'completed');
+  assert.equal(redriven.expired_redrives, 1);
+  assert.notEqual(redriven.origin_order_ref, 'sub2_OLD');
+  assert.ok(redriven.events.some(row => row.type === 'expired_order_redrive'));
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, redriveOrdersBefore + 1);
+
+  const cappedFile = path.join(tmp, 'redrive-capped-state.json');
+  fs.writeFileSync(cappedFile, JSON.stringify({ version: 1, tokens: {}, jobs: [{ ...redriveJob, expired_redrives: 3 }] }, null, 2));
+  const cappedOrigin = createOriginRechargeService({
+    stateFile: cappedFile,
+    getSites: () => [site],
+    paymentService: redriveStub,
+    now: () => redriveClock,
+    env: { IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+  });
+  const cappedBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  assert.equal(await cappedOrigin.recoverDue(5), 0);
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, cappedBefore);
+
   // A real new job is recovered after the upstream comes back, using a fresh
   // origin order because the old order was rejected before any QR existed.
   let recoveryClock = Date.now();
