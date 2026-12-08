@@ -184,7 +184,7 @@ def main() -> int:
     stage='/opt/iframe-host/.callback-deploy-'+datetime.now().strftime('%Y%m%d-%H%M%S')
     client=connect()
     try:
-        code,_,_=run(client,'mkdir -p '+shlex.quote(stage+'/public')+' '+shlex.quote(stage+'/docs')+' '+shlex.quote(stage+'/payment-adapters'))
+        code,_,_=run(client,'mkdir -p '+shlex.quote(stage+'/public')+' '+shlex.quote(stage+'/docs')+' '+shlex.quote(stage+'/payment-adapters')+' '+shlex.quote(stage+'/ops/adb-renderer'))
         if code:raise RuntimeError('Cannot create deployment staging directory')
         sftp=client.open_sftp()
         try:
