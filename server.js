@@ -1773,6 +1773,9 @@ const RETRYABLE_ASSET_RE = /^\/assets\/[^/]+\.(?:js|mjs|css|map|json|png|jpe?g|g
 function isRetryableAssetPath(pathname) {
   return RETRYABLE_ASSET_RE.test(String(pathname || ""));
 }
+const ASSET_NOT_FOUND_RETRY_ATTEMPTS = 8;
+const ASSET_ERROR_RETRY_ATTEMPTS = 2;
+const ASSET_RETRY_DELAY_MS = 120;
 const siteRuleVersions = new WeakMap();
 function siteRuleVersion(site) {
   let version = siteRuleVersions.get(site);
@@ -1951,7 +1954,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   const requestCapture = !apiMode && config.auditProbe.enabled ? createBodyCapture(req.headers["content-type"], auditMaxBodyBytes) : null;
   const startedAt = Date.now();
   const unavailableUntil = unavailableUpstreams.get(config.targetOrigin) || 0;
-  if (!apiMode && unavailableUntil > startedAt) {
+  if (!apiMode && unavailableUntil > startedAt && !isRetryableAssetPath(parsed.pathname)) {
     if (!serveFallback(config, req, res, parsed)) res.writeHead(503).end("upstream unavailable");
     return;
   }
@@ -1959,13 +1962,19 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   try { up = new URL(upstreamUrl); } catch { return res.status(400).end(); }
   const transport = up.protocol === "https:" ? https : http;
   let upstreamTimer;
-  const failUpstream = (status, message) => {
+  const failUpstream = (status, message, attempt = 0) => {
     if (apiMode) {
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) res.writeHead(status).end(message);
       return;
     }
-    unavailableUpstreams.set(config.targetOrigin, Date.now() + UPSTREAM_FAILURE_BACKOFF_MS);
+    const retryableAsset = isRetryableAssetPath(parsed.pathname) && ["GET", "HEAD"].includes(req.method);
+    if (retryableAsset && attempt < ASSET_ERROR_RETRY_ATTEMPTS && !res.destroyed) {
+      setTimeout(() => issueUpstreamRequest(attempt + 1), ASSET_RETRY_DELAY_MS);
+      return;
+    }
+    // A single hung asset must not mark the whole origin unavailable for normal pages.
+    if (!retryableAsset) unavailableUpstreams.set(config.targetOrigin, Date.now() + UPSTREAM_FAILURE_BACKOFF_MS);
     if (!res.headersSent && !serveFallback(config, req, res, parsed)) res.writeHead(status).end(message);
   };
 
@@ -1982,8 +1991,8 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     if (!apiMode) unavailableUpstreams.delete(config.targetOrigin);
     if (!apiMode && proxyRes.statusCode === 404 && isRetryableAssetPath(parsed.pathname) && ["GET", "HEAD"].includes(req.method)) {
       proxyRes.resume();
-      if (attempt < 8 && !res.destroyed) {
-        setTimeout(() => issueUpstreamRequest(attempt + 1), 120);
+      if (attempt < ASSET_NOT_FOUND_RETRY_ATTEMPTS && !res.destroyed) {
+        setTimeout(() => issueUpstreamRequest(attempt + 1), ASSET_RETRY_DELAY_MS);
         return;
       }
       if (serveFallback(config, req, res, parsed)) return;
@@ -2155,13 +2164,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
 
   upstreamTimer = setTimeout(() => {
     currentReq.destroy();
-    failUpstream(504, "timeout");
+    failUpstream(504, "timeout", attempt);
   }, firstByteTimeout);
   if (apiMode) currentReq.setTimeout(0);
   else currentReq.setTimeout(idleTimeout, () => {
     clearTimeout(upstreamTimer);
     currentReq.destroy();
-    failUpstream(504, "timeout");
+    failUpstream(504, "timeout", attempt);
   });
   if (apiMode) {
     const disconnect = () => {
@@ -2173,7 +2182,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   }
   currentReq.on("error", () => {
     clearTimeout(upstreamTimer);
-    failUpstream(502, "error");
+    failUpstream(502, "error", attempt);
   });
   if (apiMode || !["GET", "HEAD"].includes(req.method)) {
     if (requestBody !== null) {

@@ -35,6 +35,7 @@ let lastUpstreamOneUrl = "";
 let apiStreamEnded = false;
 let apiDisconnected = false;
 let flakyRetryAttempts = 0;
+let flakyErrorAttempts = 0;
 let staleFallbackAttempts = 0;
 
 function listen(server, port) {
@@ -217,6 +218,11 @@ async function main() {
       flakyRetryAttempts += 1;
       if (flakyRetryAttempts <= 2) return { status: 404, contentType: "text/plain", body: "missing" };
       return { contentType: "application/javascript", body: "export const retried = true;" };
+    }
+    if (request.url === "/assets/flaky-error.js") {
+      flakyErrorAttempts += 1;
+      if (flakyErrorAttempts === 1) { rawResponse.destroy(); return; }
+      return { contentType: "application/javascript", body: "export const errorRetried = true;" };
     }
     if (request.url === "/assets/stale-fallback.js") {
       staleFallbackAttempts += 1;
@@ -457,6 +463,9 @@ async function main() {
   const retriedAsset = await request(`http://127.0.0.1:${proxyPort}/one/assets/flaky-retry.js`);
   assert.strictEqual(retriedAsset.response.status, 200, "flaky asset 404 must be retried");
   assert.match(retriedAsset.text, /retried = true/);
+  const errorRetriedAsset = await request(`http://127.0.0.1:${proxyPort}/one/assets/flaky-error.js`);
+  assert.strictEqual(errorRetriedAsset.response.status, 200, "asset connection errors must be retried");
+  assert.match(errorRetriedAsset.text, /errorRetried = true/);
   const cachedAssetFirst = await request(`http://127.0.0.1:${proxyPort}/one/assets/stale-fallback.js`);
   assert.strictEqual(cachedAssetFirst.response.status, 200, "first asset load must succeed");
   await new Promise(resolve => setTimeout(resolve, 100));
