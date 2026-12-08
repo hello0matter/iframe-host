@@ -12,6 +12,8 @@ let orderAmount = 2.02;
 let orderSeq = 0;
 let qrFailures = 0;
 let payPageError = false;
+let methodFailures = 0;
+let relativePayUrl = false;
 
 function response(body, url = 'https://example.test/', status = 200) {
   return {
@@ -25,16 +27,23 @@ function response(body, url = 'https://example.test/', status = 200) {
 const fetchImpl = async (url, options = {}) => {
   calls.push({ url, method: options.method || 'GET', body: options.body || '' });
   if (url === 'https://8888ok.cc/api/v1/payment/orders') {
+    let sent = {};
+    try { sent = JSON.parse(options.body || '{}'); } catch {}
+    if (methodFailures > 0 && sent.payment_type === 'alipay') {
+      methodFailures -= 1;
+      return response({ code: 503, message: 'method_not_configured' }, url, 503);
+    }
     return response({
       code: 0,
       data: {
         order_id: 14945,
         out_trade_no: 'sub2_TEST_' + (++orderSeq),
         pay_amount: orderAmount,
-        pay_url: 'https://api.zxspro.cn/xpay/epay/submit.php?x=1',
+        pay_url: relativePayUrl ? '/pay/WR20261208TEST/embed' : 'https://api.zxspro.cn/xpay/epay/submit.php?x=1',
         expires_at: new Date(Date.now() + 3600000).toISOString(),
-        payment_type: 'alipay',
+        payment_type: relativePayUrl ? 'simplehub_alipay' : 'alipay',
         currency: 'CNY',
+        ...(relativePayUrl ? { qr_code: 'https://qr.alipay.com/simplehub-test' } : {}),
       },
     });
   }
@@ -99,6 +108,7 @@ async function main() {
   assert.equal(portableDefaults.qr_image_path, 'qr_image_url');
   assert.equal(portableDefaults.qr_scheme_path, 'scheme');
   assert.equal(portableDefaults.pay_page_qr_regex, '');
+  assert.equal(portableDefaults.payment_type, '');
   assert.equal(portableDefaults.recovery_enabled, true);
   assert.equal(portableDefaults.recovery_interval_ms, 60000);
   assert.equal(portableDefaults.recovery_require_device_online, true);
@@ -203,6 +213,37 @@ async function main() {
       assert.equal(calls.length, before);
     }
   }
+
+  // The origin can drop a payment method without warning. An explicit
+  // "method_not_configured" reply must fall back to the next known method, and
+  // the working method must be stored on the job for later retries.
+  methodFailures = 1;
+  const fallbackSite = { ...site, payment: normalizePaymentConfig({
+    ...site.payment,
+    recharge: { ...site.payment.recharge, payment_type: '' },
+  }) };
+  const fallbackPayment = createPaymentService({ stateFile: path.join(tmp, 'fallback-payment.json'), getSites: () => [fallbackSite], env: { IH_DEVICE_AGENT_TOKEN: 'devtoken' } });
+  const fallbackOrigin = createOriginRechargeService({ stateFile: path.join(tmp, 'fallback-origin.json'), getSites: () => [fallbackSite], paymentService: fallbackPayment, env: { IH_DEVICE_AGENT_TOKEN: 'devtoken', IH_ORIGIN_8888_TOKEN: 'origin-token' }, fetchImpl });
+  const beforeFallback = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  const fallbackQueued = fallbackOrigin.enqueue({ site_id: 's1', pay_id: 'sub2_TEST_FALLBACK', amount: '2.02', channel: 'alipay' });
+  const fallbackCompleted = await fallbackOrigin.process(fallbackQueued.job.id);
+  assert.equal(fallbackCompleted.status, 'completed');
+  assert.equal(fallbackCompleted.payment_type, 'simplehub_alipay');
+  assert.ok(fallbackCompleted.events.some(row => row.type === 'origin_payment_type_fallback'));
+  const fallbackCalls = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').slice(beforeFallback);
+  assert.equal(fallbackCalls.length, 2);
+  assert.match(fallbackCalls[1].body, /"payment_type":"simplehub_alipay"/);
+
+  // A simplehub order returns a site-relative pay URL. It must be resolved
+  // against the origin so the phone can open it and so it is stored as a real
+  // HTTP(S) URL.
+  relativePayUrl = true;
+  const relativeQueued = origin.enqueue({ site_id: 's1', pay_id: 'sub2_TEST_RELATIVE', amount: '2.02', channel: 'simplehub_alipay' });
+  const relativeCompleted = await origin.process(relativeQueued.job.id);
+  assert.equal(relativeCompleted.status, 'completed');
+  assert.equal(relativeCompleted.pay_url, 'https://8888ok.cc/pay/WR20261208TEST/embed');
+  assert.equal(relativeCompleted.qr_content, 'https://qr.alipay.com/simplehub-test');
+  relativePayUrl = false;
 
   // A retry after the QR lookup failed must reuse the origin order instead of
   // creating a second real order at the original site.

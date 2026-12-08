@@ -429,6 +429,7 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 | 原站下单接口 URL | 创建充值订单的 API | `https://8888ok.cc/api/v1/payment/orders` |
 | 原站访问 Token 环境变量 | 只填变量名，真实 Token 放服务器 | `IH_ORIGIN_8888_TOKEN` |
 | 刷新 Token 环境变量 | 可选，401 时自动续期 | `IH_ORIGIN_8888_REFRESH_TOKEN` |
+| 原站支付方式 | 原站下单接口用的 `payment_type`；留空自动尝试 | `simplehub_alipay` |
 | 金额来源 | 跟随到账 / 固定金额 | 跟随 VMQ 到账金额 |
 | 固定金额 | 只有固定金额模式才用 | 留空 |
 | 金额倍数 | 到账金额乘以这个数 | `1` |
@@ -464,13 +465,19 @@ curl -X POST https://hacket.top/__ih/payment/device/result \
 ```json
 {
   "amount": "{{amount}}",
-  "payment_type": "alipay",
+  "payment_type": "{{payment_type}}",
   "order_type": "balance",
   "is_mobile": false,
   "payment_source": "hosted_redirect",
   "return_url": "https://8888ok.cc/payment/result"
 }
 ```
+
+`{{payment_type}}` 会被「原站支付方式」的值替换；如果请求体里仍然写死 `"payment_type": "alipay"`，程序也会用选中的方式覆盖这个键，所以旧配置不用手工改请求体。
+
+**原站支付方式会变。** 例如 8888ok 现在只支持 `balance`（余额）和 `simplehub_alipay`（支付宝简付），旧的 `alipay` 会直接返回 `503 method_not_configured`。后台「原站支付方式」建议填 `simplehub_alipay`；留空则表示自动，按「请求体里写的方式 → VMQ 到账渠道 → simplehub_alipay → alipay → balance」依次尝试。只有原站明确回复 `method_not_configured` 才会换下一个方式，真实拒绝（余额不足、订单参数错误等）不会盲目重试。成功使用的方式会记录在任务事件里，恢复重试时优先复用。
+
+**相对支付地址。** 简付下单会返回 `pay_url: "/pay/WR.../embed"` 这种站内相对路径。程序会按原站下单接口的域名补成 `https://8888ok.cc/pay/WR.../embed` 再保存/打开手机，不再报 `Origin pay URL is not HTTP(S)`。同一响应里的 `qr_code` 是真正的 `https://qr.alipay.com/...`，优先直接推给手机。
 
 二维码接口请求体默认是：
 

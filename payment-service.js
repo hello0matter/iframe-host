@@ -71,6 +71,11 @@ function normalizeOriginRecharge(raw) {
   if (!ENV_NAME.test(tokenEnv)) throw new Error('payment: invalid origin token environment variable');
   const refreshTokenEnv = typeof source.refresh_token_env === 'string' ? source.refresh_token_env.trim() : '';
   if (refreshTokenEnv && !ENV_NAME.test(refreshTokenEnv)) throw new Error('payment: invalid origin refresh token environment variable');
+  // Which payment method the original site should create the order with.
+  // Empty means "auto": the configured body value, then the methods the origin
+  // is known to accept (simplehub_alipay, alipay, balance).
+  const paymentType = typeof source.payment_type === 'string' ? source.payment_type.trim().slice(0, 60) : '';
+  if (paymentType && !/^[A-Za-z0-9_.:-]{1,60}$/.test(paymentType)) throw new Error('payment: invalid origin payment type');
   const fixedText = typeof source.fixed_amount === 'string' ? source.fixed_amount.trim() : String(source.fixed_amount ?? '').trim();
   if (fixedText && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(fixedText)) throw new Error('payment: invalid origin fixed amount');
   const fixedAmount = fixedText ? Number(fixedText).toFixed(2) : '';
@@ -127,6 +132,7 @@ function normalizeOriginRecharge(raw) {
     refresh_url: refreshText ? configuredUrl(refreshText, 'origin refresh URL') : '',
     amount_mode: amountMode,
     fixed_amount: fixedAmount,
+    payment_type: paymentType,
     amount_multiplier: multiplier,
     min_amount: minText ? Number(minText).toFixed(2) : '',
     body_template: bodyTemplate,

@@ -44,6 +44,44 @@ function renderValue(value, vars) {
   return value;
 }
 function validPayId(value) { return /^[A-Za-z0-9_.:@/-]{1,160}$/.test(String(value || '')); }
+// The origin sometimes returns a site-relative cashier path such as
+// "/pay/WR.../embed". Resolve it against the order endpoint before the URL is
+// validated, stored or opened by the phone.
+function absoluteHttpUrl(value, base) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^\/\//.test(text)) return 'https:' + text;
+  try { return new URL(text, base).href; } catch { return text; }
+}
+// Payment methods change at the origin (alipay was removed, simplehub_alipay
+// remains). Try the configured one first, then the methods the origin has been
+// known to accept. Only an explicit "method not configured" reply advances to
+// the next candidate, so a real rejection is never retried blindly.
+function paymentTypeCandidates(config, job) {
+  const list = [];
+  const add = value => {
+    const text = String(value || '').trim();
+    if (!text || text.includes('{{') || list.includes(text)) return;
+    list.push(text);
+  };
+  add(config && config.payment_type);
+  add(job && job.payment_type);
+  const template = config && config.body_template;
+  if (template && typeof template === 'object' && !Array.isArray(template)) add(template.payment_type);
+  add(job && job.channel);
+  add('simplehub_alipay');
+  add('alipay');
+  add('balance');
+  return list;
+}
+function isUnsupportedPaymentType(response) {
+  if (!response || response.ok) return false;
+  if (![400, 404, 422, 503].includes(Number(response.status))) return false;
+  const json = response.json;
+  const message = String(json && typeof json === 'object' ? (json.message || json.msg || json.detail || '') : '').toLowerCase();
+  return /method_not_configured|unsupported payment|payment method|invalid payment[ _]?type|payment[ _]?type[^a-z]{0,4}(?:invalid|unsupported)/.test(message);
+}
 function sanitizeError(error) {
   const text = String(error && error.message ? error.message : error || 'origin recharge failed');
   return text.replace(/(?:Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]').slice(0, 800);
@@ -471,25 +509,54 @@ function createOriginRechargeService(options = {}) {
       if (usesDevice && !deviceOnlineNow(site, config)) {
         throw new OriginRechargeError("ORIGIN_DEVICE_OFFLINE", "Phone agent is offline; holding before creating an expiring origin order", 503);
       }
-      const body = renderValue(config.body_template, vars);
       let token = tokenFor(site.id);
       if (!token) throw new OriginRechargeError('ORIGIN_TOKEN_MISSING', 'Origin access token is not configured', 409);
-      let response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: JSON.stringify(body) }, config.timeout_ms);
-      if (response.status === 401) {
-        token = await refreshAccessToken(site, config);
-        response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: JSON.stringify(body) }, config.timeout_ms);
-      }
-      if (!response.ok || !response.json) {
-        throw new OriginRechargeError('ORIGIN_ORDER_HTTP_' + response.status, responseMessage(response.json, 'Origin order HTTP ' + response.status), 502);
-      }
-      if (!responseOk(response.json)) {
+      const candidates = paymentTypeCandidates(config, job);
+      let response = null;
+      let lastMethodError = '';
+      let refreshed = false;
+      for (let attempt = 0; attempt < candidates.length; attempt += 1) {
+        const paymentType = candidates[attempt];
+        const body = renderValue(config.body_template, { ...vars, payment_type: paymentType });
+        if (body && typeof body === 'object' && !Array.isArray(body)
+          && Object.prototype.hasOwnProperty.call(body, 'payment_type')) {
+          body.payment_type = paymentType;
+        }
+        const payload = JSON.stringify(body);
+        response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: payload }, config.timeout_ms);
+        if (response.status === 401 && !refreshed) {
+          refreshed = true;
+          token = await refreshAccessToken(site, config);
+          response = await request(config.url, { method: 'POST', headers: authHeaders(token, config), body: payload }, config.timeout_ms);
+        }
+        if (response.ok && response.json && responseOk(response.json)) {
+          job.payment_type = paymentType;
+          break;
+        }
+        if (isUnsupportedPaymentType(response) && attempt + 1 < candidates.length) {
+          lastMethodError = responseMessage(response.json, 'Origin payment method not configured');
+          event(job, 'origin_payment_type_fallback', {
+            from: paymentType,
+            to: candidates[attempt + 1],
+            message: lastMethodError,
+          });
+          write();
+          continue;
+        }
+        if (!response.ok || !response.json) {
+          throw new OriginRechargeError('ORIGIN_ORDER_HTTP_' + response.status, responseMessage(response.json, 'Origin order HTTP ' + response.status), 502);
+        }
         throw new OriginRechargeError('ORIGIN_ORDER_REJECTED', responseMessage(response.json, 'Origin order rejected'), 502);
+      }
+      if (!response || !response.ok || !response.json || !responseOk(response.json)) {
+        const status = response ? response.status : 0;
+        throw new OriginRechargeError('ORIGIN_ORDER_HTTP_' + status, lastMethodError || 'No supported origin payment method', 502);
       }
       const root = responseRoot(response.json);
       originRef = String(pick(response.json, root, config.order_ref_path) || '').trim();
       if (!originRef) throw new OriginRechargeError('ORIGIN_ORDER_REF_MISSING', 'Origin order response has no order reference', 502);
       originOrderId = String(pick(response.json, root, config.order_id_path) || '').trim();
-      payUrl = String(pick(response.json, root, config.pay_url_path) || '').trim();
+      payUrl = absoluteHttpUrl(pick(response.json, root, config.pay_url_path), config.url);
       if (payUrl && !/^https?:\/\//i.test(payUrl)) throw new OriginRechargeError('ORIGIN_PAY_URL_INVALID', 'Origin pay URL is not HTTP(S)', 502);
       qrContent = String(pick(response.json, root, config.qr_content_path) || pick(response.json, root, config.qr_scheme_path) || '').trim();
       qrImageUrl = String(pick(response.json, root, config.qr_image_path) || '').trim();
