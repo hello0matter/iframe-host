@@ -304,6 +304,13 @@ function createOriginRechargeService(options = {}) {
         const copy = clone(job);
         if (copy.qr_content) copy.qr_content = String(copy.qr_content).slice(0, 120);
         if (copy.qr_image_data) copy.qr_image_data = 'data:image/png;base64,...';
+        if (copy.task_id && paymentService && typeof paymentService.getTask === 'function') {
+          const task = paymentService.getTask(copy.task_id);
+          if (task) {
+            copy.task_status = task.status;
+            copy.task_message = String(task.message || '').slice(0, 300);
+          }
+        }
         return copy;
       });
   }
@@ -1017,8 +1024,11 @@ function createOriginRechargeService(options = {}) {
     if (['exhausted', 'expired'].includes(job.recovery_status)) return false;
     const intent = jobIntent(job);
     if (intent && ['settled', 'fulfilled', 'cancelled'].includes(intent.status)) return false;
-    if (job.status === 'failed') return true;
     const task = jobTask(job);
+    // A locked phone cannot pay; creating more origin orders would only burn
+    // merchant balance. Pause until a human unlocks it and retries.
+    if (task && task.status === 'failed' && /^PHONE_LOCKED:/.test(String(task.message || ''))) return false;
+    if (job.status === 'failed') return true;
     // Once the QR has been shown to the phone, a second origin order could be
     // paid twice. Only the origin's own terminal state proves that the old
     // order can no longer be paid; then a bounded fresh-order retry is safe.

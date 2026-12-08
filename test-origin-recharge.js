@@ -387,6 +387,40 @@ async function main() {
   assert.equal(await cappedOrigin.recoverDue(5), 0);
   assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, cappedBefore);
 
+  // A locked phone cannot pay. Creating fresh origin orders would only burn
+  // merchant balance, so recovery must pause until a human unlocks the phone.
+  const lockedFile = path.join(tmp, 'redrive-locked-state.json');
+  const lockedJob = {
+    ...redriveJob,
+    id: 'phone-locked',
+    origin_status: 'PENDING',
+    expires_at: new Date(redriveClock + 60000).toISOString(),
+    expired_redrives: 0,
+  };
+  fs.writeFileSync(lockedFile, JSON.stringify({ version: 1, tokens: {}, jobs: [lockedJob] }, null, 2));
+  const lockedStub = {
+    getIntent: id => ({ id, status: 'dispatched', expires_at: new Date(redriveClock + 60000).toISOString() }),
+    getTask: id => ({
+      id, status: 'failed', device_id: 'phone-1',
+      failed_at: new Date(redriveClock).toISOString(), message: 'PHONE_LOCKED: device locked',
+    }),
+    devices: () => [{ id: 'phone-1', last_seen_at: new Date(redriveClock).toISOString() }],
+    cancelIntent: () => {},
+    createIntent: (siteId, input) => ({ intent: { id: 'new-intent', status: 'normalized', ...input } }),
+    dispatchIntent: id => ({ id, status: 'dispatched', task_id: 'new-task' }),
+  };
+  const lockedOrigin = createOriginRechargeService({
+    stateFile: lockedFile,
+    getSites: () => [site],
+    paymentService: lockedStub,
+    now: () => redriveClock,
+    env: { IH_ORIGIN_8888_TOKEN: 'origin-token' },
+    fetchImpl,
+  });
+  const lockedBefore = calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length;
+  assert.equal(await lockedOrigin.recoverDue(5), 0);
+  assert.equal(calls.filter(call => call.url === 'https://8888ok.cc/api/v1/payment/orders').length, lockedBefore);
+
   // A real new job is recovered after the upstream comes back, using a fresh
   // origin order because the old order was rejected before any QR existed.
   let recoveryClock = Date.now();

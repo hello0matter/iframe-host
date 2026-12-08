@@ -346,7 +346,7 @@ public class AgentService extends Service {
                     }
                     if ("LOCKED".equals(result.state)) {
                         AgentState.confirmClicked = true;
-                        report(taskId, "failed", result.detail);
+                        report(taskId, "failed", "PHONE_LOCKED: " + result.detail);
                         return;
                     }
                     try {
