@@ -35,6 +35,23 @@ function checkoutOrigin(value, allowLoopback = false) {
   throw new CallbackError('VMQ_CHECKOUT_NOT_CONFIGURED', 503);
 }
 
+const VMQ_CHECKOUT_CACHE = new Map();
+const VMQ_CHECKOUT_CACHE_TTL_MS = 4 * 60 * 1000;
+function getCachedVmqCheckout(siteId, payId) {
+  const key = siteId + ':' + payId;
+  const entry = VMQ_CHECKOUT_CACHE.get(key);
+  if (!entry) return null;
+  if (entry.expires <= Date.now()) { VMQ_CHECKOUT_CACHE.delete(key); return null; }
+  return entry.data;
+}
+function rememberVmqCheckout(siteId, payId, price, data) {
+  const now = Date.now();
+  if (VMQ_CHECKOUT_CACHE.size > 500) {
+    for (const [key, entry] of VMQ_CHECKOUT_CACHE) if (entry.expires <= now) VMQ_CHECKOUT_CACHE.delete(key);
+  }
+  VMQ_CHECKOUT_CACHE.set(siteId + ':' + payId, { data, price, expires: now + VMQ_CHECKOUT_CACHE_TTL_MS });
+}
+
 async function createVmqCheckout(body, service, options = {}) {
   const { site_id, pay_id, price, type } = body || {};
   if (typeof site_id !== 'string' || typeof pay_id !== 'string' ||
@@ -51,6 +68,9 @@ async function createVmqCheckout(body, service, options = {}) {
     throw new CallbackError('VMQ_CHECKOUT_CALLBACK_UNREADY', 409);
   }
 
+  const normalizedPrice = Number(price).toFixed(2);
+  const cached = getCachedVmqCheckout(site_id, pay_id);
+  if (cached && cached.price === normalizedPrice) return cached;
   const params = {
     nonce: randomBytes(16).toString('hex'), param: '', payId: pay_id, price,
     signType: 'HMAC_SHA256', timestamp: String(Date.now()), type,
@@ -62,7 +82,7 @@ async function createVmqCheckout(body, service, options = {}) {
     const response = await fetch(apiOrigin + '/createOrder', {
       method: 'POST',
       body: new URLSearchParams({ ...params, sign, notifyUrl: callbackOrigin + binding.vmq_receive_path }),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(Math.max(500, Number(options.timeoutMs) || 8000)),
       redirect: 'error',
     });
     if (!response.ok) throw new Error();
@@ -97,10 +117,12 @@ async function createVmqCheckout(body, service, options = {}) {
   checkout.search = new URLSearchParams({ orderId: order.orderId, accessToken: order.accessToken });
   const image = new URL('/enQrcode', publicOrigin);
   image.searchParams.set('url', order.payUrl);
-  return {
+  const data = {
     payId: pay_id, orderId: order.orderId, amountDue: Number(order.reallyPrice).toFixed(2),
     checkoutUrl: checkout.href, qrCodeContent: order.payUrl, qrImageUrl: image.href,
   };
+  rememberVmqCheckout(site_id, pay_id, normalizedPrice, data);
+  return data;
 }
 
 function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, paymentService, originRecharge }) {
@@ -230,4 +252,4 @@ function mountCallbackRoutes(app, { service, adminBase, ensureAuth, getSites, pa
     res.status(status).json({ error: error instanceof CallbackError ? error.message : status === 413 ? 'CALLBACK_DATA_TOO_LARGE' : 'CALLBACK_REQUEST_FAILED', message: error instanceof CallbackError ? error.message : 'CALLBACK_REQUEST_FAILED' });
   });
 }
-module.exports = { mountCallbackRoutes };
+module.exports = { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout };

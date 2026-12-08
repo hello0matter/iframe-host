@@ -87,7 +87,7 @@ function issueDestination(siteId, payId, raw, config, secret) {
   return '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
 }
 
-function rewriteCheckout(rawText, render, config, siteId, secret) {
+function rewriteCheckout(rawText, render, config, siteId, secret, options = {}) {
   const raw = JSON.parse(rawText);
   const field = name => resolveJsonTargets(raw, config[name])[0]?.value;
   const link = field('link');
@@ -99,23 +99,36 @@ function rewriteCheckout(rawText, render, config, siteId, secret) {
   if (!target || !target.parent) throw new Error('Cashier link field removed by a response rule');
   target.parent[target.key] = destination;
   if (config.mode === 'vmq' && config.qr) {
-    const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
-    if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
+    let qrValue = typeof options.qrContent === 'string' ? options.qrContent : '';
+    if (!qrValue) {
+      const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
+      if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
+      qrValue = publicOrigin + destination;
+    }
     const qrPath = config.qr.split('.');
     const qrTarget = resolveJsonTargets(output, config.qr)[0];
     if (!qrTarget) {
       const parent = resolveJsonTargets(output, qrPath.slice(0, -1).join('.'))[0]?.value;
       if (!parent || typeof parent !== 'object') throw new Error('Cashier QR field is missing');
-      parent[qrPath.at(-1)] = publicOrigin + destination;
+      parent[qrPath.at(-1)] = qrValue;
     } else if (!qrTarget.parent) throw new Error('Cashier QR field is missing');
-    else qrTarget.parent[qrTarget.key] = publicOrigin + destination;
+    else qrTarget.parent[qrTarget.key] = qrValue;
   }
   return JSON.stringify(output);
 }
 
-module.exports = { normalizeCheckout, checkoutSecret, readCheckoutTicket, rewriteCheckout, rewriteCheckoutQr };
+function checkoutParams(rawText, config) {
+  const raw = JSON.parse(rawText);
+  const payId = String(resolveJsonTargets(raw, config.order)[0]?.value ?? '');
+  const amount = config.amount ? resolveJsonTargets(raw, config.amount)[0]?.value : undefined;
+  const price = amount == null ? '' : String(amount);
+  const type = /wh?x|wechat|weixin/i.test(String(config.channel || '')) ? '1' : '2';
+  return { payId, price, type };
+}
 
-function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '') {
+module.exports = { normalizeCheckout, checkoutSecret, readCheckoutTicket, rewriteCheckout, rewriteCheckoutQr, checkoutParams };
+
+function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', options = {}) {
   if (!secret || config.mode !== 'vmq' || !config.qr || !config.qrUrl) return rawText;
   if (!new RegExp(config.qrUrl).test(url)) return rawText;
   const output = JSON.parse(rawText);
@@ -130,13 +143,16 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '') {
     .filter(Boolean);
   const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  const remembered = candidates
-    .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
-    .find(entry => entry && entry.expires > Date.now());
-  const ticket = remembered
-    ? remembered.ticket
-    : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
-  const destination = publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  let destination = typeof options.qrContentFor === 'function' ? String(options.qrContentFor(payId) || '') : '';
+  if (!destination) {
+    const remembered = candidates
+      .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
+      .find(entry => entry && entry.expires > Date.now());
+    const ticket = remembered
+      ? remembered.ticket
+      : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
+    destination = publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  }
   const qrPath = config.qr.split('.');
   const targets = resolveJsonTargets(output, config.qr);
   if (targets.length) {

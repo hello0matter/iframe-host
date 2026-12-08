@@ -12,8 +12,8 @@ const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
-const { mountCallbackRoutes } = require('./callback-routes');
-const { checkoutSecret, rewriteCheckout, rewriteCheckoutQr } = require('./site-checkout');
+const { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout } = require('./callback-routes');
+const { checkoutSecret, rewriteCheckout, rewriteCheckoutQr, checkoutParams } = require('./site-checkout');
 const { normalizeSiteMonitor, createSiteMonitorService } = require('./site-monitor');
 const { normalizePaymentConfig, createPaymentService } = require('./payment-service');
 const { mountPaymentRoutes, injectPaymentCapture } = require('./payment-routes');
@@ -1503,17 +1503,21 @@ function bufferAndRewrite(proxyRes, res, outHeaders, rewriteFn, onComplete, erro
   const chunks = [];
   body.on("data", chunk => chunks.push(chunk));
   body.on("end", () => {
-    try {
-      const result = Buffer.from(rewriteFn(Buffer.concat(chunks).toString("utf8")), "utf8");
-      res.writeHead(proxyRes.statusCode, outHeaders);
-      res.end(result);
-      if (onComplete) setImmediate(() => onComplete(result, "rewritten_client_body"));
-    } catch {
+    const fail = () => {
       if (!res.headersSent) {
         if (errorCode) res.status(502).set('Cache-Control', 'no-store').json({ error: errorCode });
         else res.writeHead(502).end();
       }
-    }
+    };
+    Promise.resolve()
+      .then(() => rewriteFn(Buffer.concat(chunks).toString("utf8")))
+      .then(text => {
+        const result = Buffer.from(text, "utf8");
+        res.writeHead(proxyRes.statusCode, outHeaders);
+        res.end(result);
+        if (onComplete) setImmediate(() => onComplete(result, "rewritten_client_body"));
+      })
+      .catch(fail);
   });
   body.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); });
 }
@@ -1848,7 +1852,7 @@ function readRuleRequestBody(req) {
   });
 }
 
-async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService) {
+async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService, vmqCheckout = null) {
   const config = site;
   let parsed;
   try { parsed = new URL(upstreamPath, "http://proxy.local"); }
@@ -2074,10 +2078,20 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       }
       outHeaders['cache-control'] = 'no-store';
       outHeaders['referrer-policy'] = 'no-referrer';
-      return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
+      return bufferAndRewrite(proxyRes, res, outHeaders, async raw => {
         if (checkout.mode === 'vmq' && !config.payment.enabled) throw new Error('Site payment disabled');
-        return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback));
-      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '$1[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
+        let qrContent = '';
+        if (checkout.mode === 'vmq' && vmqCheckout) {
+          try {
+            const order = checkoutParams(raw, checkout);
+            if (order.payId && order.price) {
+              const data = await vmqCheckout({ site_id: config.id, pay_id: order.payId, price: order.price, type: order.type });
+              qrContent = typeof data?.qrCodeContent === 'string' ? data.qrCodeContent : '';
+            }
+          } catch {}
+        }
+        return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback), { qrContent });
+      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
     }
     const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
     const qrEndpointRequest = qrCheckoutMode && checkout.qrUrl &&
@@ -2095,8 +2109,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
         : '';
       return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
         if (!config.payment.enabled) throw new Error('Site payment disabled');
-        return rewriteCheckoutQr(raw, checkout, config.id, parsed.pathname + parsed.search, checkoutSecret(config.externalCallback), decodeURIComponent(orderId));
-      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '$1[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');
+        return rewriteCheckoutQr(raw, checkout, config.id, parsed.pathname + parsed.search, checkoutSecret(config.externalCallback), decodeURIComponent(orderId), {
+          qrContentFor: payId => {
+            const cached = getCachedVmqCheckout(config.id, payId);
+            return cached ? cached.qrCodeContent : '';
+          },
+        });
+      }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');
     }
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
@@ -2616,7 +2635,8 @@ function main() {
       : site.proxyPrefix && (parsed.pathname === site.proxyPrefix || parsed.pathname.startsWith(site.proxyPrefix + "/"))
         ? (parsed.pathname.slice(site.proxyPrefix.length) || "/") + parsed.search
         : parsed.pathname + parsed.search;
-    return proxyRequest(site, req, res, upstreamPath, config.auditMaxBodyBytes, config.adminPath, captchaService);
+    return proxyRequest(site, req, res, upstreamPath, config.auditMaxBodyBytes, config.adminPath, captchaService,
+      body => createVmqCheckout(body, callbackService, { requireTemplate: false, paymentService, timeoutMs: 4000 }));
   });
 
   const server = app.listen(config.port, config.bindHost, () => {

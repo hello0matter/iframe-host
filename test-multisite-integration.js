@@ -546,7 +546,7 @@ async function main() {
     url_pattern: "^/assets/.*PaymentView.*\\.js(?:[?#]|$)",
     match_mode: "regex", target: "text",
     key: 'return [A-Za-z_$][\\w$]*\\.protocol==="https:"&&[A-Za-z_$][\\w$]*\\.hostname==="qr\\.alipay\\.com"&&![A-Za-z_$][\\w$]*\\.search&&![A-Za-z_$][\\w$]*\\.hash',
-    code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(e){return false}})(arguments[0])';`,
+    code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&(x.pathname.indexOf("/__ih/vmq/checkout/")===0||x.hostname==="qr.alipay.com")}catch(e){return false}})(arguments[0])';`,
     timeout_ms: 1000,
   };
   const flowQrRule = {
@@ -586,7 +586,7 @@ return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.p
   assert.strictEqual(patchedJs.response.headers.get('cache-control'), 'no-store');
   const compatCheck = new Function(`${patchedJs.text}; return { mn, ca };`)();
   assert.strictEqual(compatCheck.mn('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
-  assert.strictEqual(compatCheck.mn('https://qr.alipay.com/abc'), false);
+  assert.strictEqual(compatCheck.mn('https://qr.alipay.com/abc'), true);
   assert.strictEqual(compatCheck.mn('http://hacket.top/__ih/vmq/checkout/666ok'), false);
   const amountOrder = { amount: 1, pay_amount: 1.02, currency: 'CNY', qr_code: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST', pay_url: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST' };
   const amountConfirmed = { payAmount: 1.01, currency: 'CNY' };
