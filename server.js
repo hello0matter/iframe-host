@@ -1769,9 +1769,33 @@ function createFallbackCache() {
 
 const fallbackCache = createFallbackCache();
 
+const RETRYABLE_ASSET_RE = /^\/assets\/[^/]+\.(?:js|mjs|css|map|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot)$/i;
+function isRetryableAssetPath(pathname) {
+  return RETRYABLE_ASSET_RE.test(String(pathname || ""));
+}
+const siteRuleVersions = new WeakMap();
+function siteRuleVersion(site) {
+  let version = siteRuleVersions.get(site);
+  if (!version) {
+    version = crypto.createHash("sha256").update(JSON.stringify({
+      prefix: site.proxyPrefix || "",
+      replace: site.replaceRules || [],
+      response: (site.responseRules || []).filter(rule => rule.enabled !== false),
+    })).digest("hex").slice(0, 12);
+    siteRuleVersions.set(site, version);
+  }
+  return version;
+}
+function assetCacheSiteId(site) {
+  return `${site.id}:assets:${siteRuleVersion(site)}`;
+}
+
 function serveFallback(site, req, res, parsed) {
   if (!["GET", "HEAD"].includes(req.method)) return false;
-  const entry = fallbackCache.get(site.id, parsed.pathname + parsed.search);
+  const requestPath = parsed.pathname + parsed.search;
+  const entry = isRetryableAssetPath(parsed.pathname)
+    ? (fallbackCache.get(assetCacheSiteId(site), requestPath) || fallbackCache.get(site.id, requestPath))
+    : fallbackCache.get(site.id, requestPath);
   if (!entry) return false;
   const isHtml = entry.content_type.toLowerCase().includes("text/html");
   const body = isHtml && !entry.content_encoding
@@ -1945,7 +1969,8 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     if (!res.headersSent && !serveFallback(config, req, res, parsed)) res.writeHead(status).end(message);
   };
 
-  const proxyReq = transport.request({
+  const issueUpstreamRequest = (attempt = 0) => {
+  const currentReq = transport.request({
     hostname: up.hostname,
     port: up.port || (up.protocol === "https:" ? 443 : 80),
     path: up.pathname + up.search,
@@ -1955,6 +1980,17 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   }, proxyRes => {
     clearTimeout(upstreamTimer);
     if (!apiMode) unavailableUpstreams.delete(config.targetOrigin);
+    if (!apiMode && proxyRes.statusCode === 404 && isRetryableAssetPath(parsed.pathname) && ["GET", "HEAD"].includes(req.method)) {
+      proxyRes.resume();
+      if (attempt < 8 && !res.destroyed) {
+        setTimeout(() => issueUpstreamRequest(attempt + 1), 120);
+        return;
+      }
+      if (serveFallback(config, req, res, parsed)) return;
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-iframe-asset-missing": "1" });
+      res.end(req.method === "HEAD" ? undefined : "asset not found");
+      return;
+    }
     if (apiMode) {
       const headers = {};
       for (const [key, value] of Object.entries(proxyRes.headers)) {
@@ -1962,7 +1998,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       }
       headers['x-accel-buffering'] = 'no';
       headers['cache-control'] = 'no-store';
-      proxyReq.setTimeout(idleTimeout, () => {
+      currentReq.setTimeout(idleTimeout, () => {
         proxyRes.destroy();
         res.destroy();
       });
@@ -2002,9 +2038,12 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       try { return applyResponseBodyRules(text, responseContentType, responseBodyRules, config, ruleContext); }
       catch (e) { logRuleDebug(config, { direction: "response" }, "error"); return text; }
     };
+    const assetRequest = isRetryableAssetPath(parsed.pathname);
+    const cacheSiteId = assetRequest ? assetCacheSiteId(config) : config.id;
     const cacheFallback = body => {
-      if (cashierRequest || requestRules.length || responseBodyRules.length || config.captcha.enabled) return;
-      fallbackCache.put(config.id, parsed.pathname + parsed.search, responseContentType, body);
+      if (cashierRequest || requestRules.length) return;
+      if (!assetRequest && (responseBodyRules.length || config.captcha.enabled)) return;
+      fallbackCache.put(cacheSiteId, parsed.pathname + parsed.search, responseContentType, body);
     };
     const finishAudit = (body, representation) => {
       if (!requestCapture) return;
@@ -2115,36 +2154,38 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   });
 
   upstreamTimer = setTimeout(() => {
-    proxyReq.destroy();
+    currentReq.destroy();
     failUpstream(504, "timeout");
   }, firstByteTimeout);
-  if (apiMode) proxyReq.setTimeout(0);
-  else proxyReq.setTimeout(idleTimeout, () => {
+  if (apiMode) currentReq.setTimeout(0);
+  else currentReq.setTimeout(idleTimeout, () => {
     clearTimeout(upstreamTimer);
-    proxyReq.destroy();
+    currentReq.destroy();
     failUpstream(504, "timeout");
   });
   if (apiMode) {
     const disconnect = () => {
       clearTimeout(upstreamTimer);
-      if (!res.writableEnded) proxyReq.destroy();
+      if (!res.writableEnded) currentReq.destroy();
     };
     req.once('aborted', disconnect);
     res.once('close', disconnect);
   }
-  proxyReq.on("error", () => {
+  currentReq.on("error", () => {
     clearTimeout(upstreamTimer);
     failUpstream(502, "error");
   });
   if (apiMode || !["GET", "HEAD"].includes(req.method)) {
     if (requestBody !== null) {
       if (requestCapture) requestCapture.write(originalRequestBody);
-      proxyReq.end(requestBody);
+      currentReq.end(requestBody);
     } else {
       if (requestCapture) req.on("data", chunk => requestCapture.write(chunk));
-      req.pipe(proxyReq);
+      req.pipe(currentReq);
     }
-  } else proxyReq.end();
+  } else currentReq.end();
+  };
+  issueUpstreamRequest(0);
 }
 
 // ── App setup ────────────────────────────────────────────────────────────────

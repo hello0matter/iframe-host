@@ -34,6 +34,8 @@ let lastUpstreamOneHeaders = {};
 let lastUpstreamOneUrl = "";
 let apiStreamEnded = false;
 let apiDisconnected = false;
+let flakyRetryAttempts = 0;
+let staleFallbackAttempts = 0;
 
 function listen(server, port) {
   return new Promise(resolve => server.listen(port, "127.0.0.1", resolve));
@@ -210,6 +212,16 @@ async function main() {
     }
     if (request.url === "/assets/logo.png") {
       return { contentType: "image/png", body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) };
+    }
+    if (request.url === "/assets/flaky-retry.js") {
+      flakyRetryAttempts += 1;
+      if (flakyRetryAttempts <= 2) return { status: 404, contentType: "text/plain", body: "missing" };
+      return { contentType: "application/javascript", body: "export const retried = true;" };
+    }
+    if (request.url === "/assets/stale-fallback.js") {
+      staleFallbackAttempts += 1;
+      if (staleFallbackAttempts === 1) return { contentType: "application/javascript", body: "export const stale = 1;" };
+      return { status: 404, contentType: "text/plain", body: "missing" };
     }
     if (request.url === "/compressed.html") {
       return { contentType: "text/html", contentEncoding: "gzip", body: zlib.gzipSync("<!doctype html><title>Compressed page</title><p>decoded fallback</p>") };
@@ -442,6 +454,16 @@ async function main() {
   assert.ok(!proxiedHtml.text.includes("http:/one/"), "origin rewriting must not produce malformed http:/ URLs");
   assert.strictEqual(lastUpstreamOneHeaders["accept-encoding"], "identity", "upstream text must be requested without compression");
   const proxiedImage = await requestBuffer(`http://127.0.0.1:${proxyPort}/one/assets/logo.png`);
+  const retriedAsset = await request(`http://127.0.0.1:${proxyPort}/one/assets/flaky-retry.js`);
+  assert.strictEqual(retriedAsset.response.status, 200, "flaky asset 404 must be retried");
+  assert.match(retriedAsset.text, /retried = true/);
+  const cachedAssetFirst = await request(`http://127.0.0.1:${proxyPort}/one/assets/stale-fallback.js`);
+  assert.strictEqual(cachedAssetFirst.response.status, 200, "first asset load must succeed");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const cachedAssetSecond = await request(`http://127.0.0.1:${proxyPort}/one/assets/stale-fallback.js`);
+  assert.strictEqual(cachedAssetSecond.response.status, 200, "missing asset must fall back to the last successful copy");
+  assert.strictEqual(cachedAssetSecond.response.headers.get("x-iframe-fallback"), "stale");
+  assert.match(cachedAssetSecond.text, /stale = 1/);
   assert.strictEqual(proxiedImage.response.status, 200);
   assert.deepStrictEqual(proxiedImage.body, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   const compressedPage = await request(`http://127.0.0.1:${proxyPort}/one/compressed.html`);
