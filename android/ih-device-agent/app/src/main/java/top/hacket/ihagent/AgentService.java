@@ -40,6 +40,7 @@ public class AgentService extends Service {
     private ScheduledExecutorService executor;
     private OkHttpClient http;
     private AgentConfig config;
+    private PowerManager.WakeLock screenLock;
 
     public static void start(Context context) {
         Intent intent = new Intent(context, AgentService.class).setAction(ACTION_START);
@@ -101,6 +102,7 @@ public class AgentService extends Service {
         running = false;
         lastStatus = "已停止";
         AgentLog.add("服务停止");
+        if (screenLock != null && screenLock.isHeld()) screenLock.release();
         if (executor != null) {
             executor.shutdownNow();
             executor = null;
@@ -225,6 +227,9 @@ public class AgentService extends Service {
         AgentState.currentAmount = amount.trim();
         applyAutoPay(payload.optJSONObject("auto_pay"));
 
+        String wake = RootHelper.wakeForPayment(config == null ? "" : config.unlockPin);
+        AgentLog.add(wake);
+        keepScreenOn();
         try {
             AlipayHelper.launch(this, uri);
             String kind = uri.startsWith("alipays://") ? "支付宝付款页" : "浏览器支付页";
@@ -237,6 +242,23 @@ public class AgentService extends Service {
         } catch (Exception error) {
             AgentLog.add("打开失败: " + error.getMessage());
             report(taskId, "failed", "launch failed: " + error.getMessage());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void keepScreenOn() {
+        try {
+            PowerManager manager = (PowerManager) getSystemService(POWER_SERVICE);
+            if (manager == null) return;
+            if (screenLock == null) {
+                screenLock = manager.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "ihagent:pay");
+                screenLock.setReferenceCounted(false);
+            }
+            screenLock.acquire(180000L);
+        } catch (Exception error) {
+            AgentLog.add("屏幕常亮失败: " + error.getMessage());
         }
     }
 
@@ -320,6 +342,11 @@ public class AgentService extends Service {
                     if ("AUTH_REQUIRED".equals(result.state)) {
                         AgentState.confirmClicked = true;
                         report(taskId, "failed", "AUTH_REQUIRED: " + result.detail + " (需要人工完成验证)");
+                        return;
+                    }
+                    if ("LOCKED".equals(result.state)) {
+                        AgentState.confirmClicked = true;
+                        report(taskId, "failed", result.detail);
                         return;
                     }
                     try {

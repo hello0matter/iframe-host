@@ -20,6 +20,10 @@ public final class AgentConfig {
     public String adbSerial = "";
     public boolean autoConfirm = false;
     public boolean rootMode = false;
+    // Optional local-only device unlock PIN. It is never sent to the server and
+    // never leaves this phone; the agent uses it only to dismiss a numeric
+    // keyguard when a payment task arrives.
+    public String unlockPin = "";
     // Optional local fallback for the payment password. Normally the server
     // sends auto_pay in each task payload; these are used only when the server
     // omits it, so the agent can still work when configured on the phone.
@@ -48,6 +52,7 @@ public final class AgentConfig {
         }
         config.autoConfirm = prefs.getBoolean("auto_confirm", false);
         config.rootMode = prefs.getBoolean("root_mode", false);
+        config.unlockPin = prefs.getString("unlock_pin", "");
         config.payPassword = prefs.getString("pay_password", "");
         config.payBoxX1 = prefs.getString("pay_box_x1", "");
         config.payBoxY1 = prefs.getString("pay_box_y1", "");
@@ -69,6 +74,7 @@ public final class AgentConfig {
                 .remove("renderer_url")
                 .putBoolean("auto_confirm", autoConfirm)
                 .putBoolean("root_mode", rootMode)
+                .putString("unlock_pin", unlockPin)
                 .putString("pay_password", payPassword)
                 .putString("pay_box_x1", payBoxX1)
                 .putString("pay_box_y1", payBoxY1)

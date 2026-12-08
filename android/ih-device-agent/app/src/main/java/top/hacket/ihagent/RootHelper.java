@@ -269,6 +269,70 @@ public final class RootHelper {
         }
     }
 
+    private static volatile String unlockPin = "";
+
+    /**
+     * Wake the screen and dismiss a swipe keyguard before a payment task.
+     * startActivity still succeeds while the phone is asleep, but uiautomator
+     * then returns an empty tree and taps go nowhere, so the payment silently
+     * stalls until the origin order expires.
+     */
+    public static String wakeForPayment(String pin) {
+        if (!isRootAvailable()) return "唤醒屏幕: Root 不可用";
+        unlockPin = pin == null ? "" : pin.trim();
+        ShellResult power = sh("dumpsys power | grep -m1 mWakefulness=", 8);
+        boolean asleep = power.output.contains("Asleep") || power.output.contains("Dozing");
+        if (asleep) {
+            sh("input keyevent KEYCODE_WAKEUP", 8);
+            sleep(700);
+        }
+        sh("wm dismiss-keyguard", 8);
+        if (!isKeyguardShowing(currentFocus())) {
+            return "唤醒屏幕: " + (asleep ? "已点亮" : "已亮屏");
+        }
+        if (!unlockPin.matches("\\d{4,12}")) {
+            return "唤醒屏幕: 已点亮，但锁屏未解除（未配置本机数字锁屏密码）";
+        }
+        // Secure keyguard: KEYCODE_MENU brings up the PIN pad on any display
+        // size (no hard-coded swipe coordinates), then type the local PIN.
+        sh("input keyevent 82", 8);
+        sleep(600);
+        sh("input text " + unlockPin, 8);
+        sleep(400);
+        sh("input keyevent KEYCODE_ENTER", 8);
+        sleep(1200);
+        if (isKeyguardShowing(currentFocus())) {
+            return "唤醒屏幕: 已尝试输入锁屏密码，但仍在锁屏（密码不对或被系统拦截）";
+        }
+        return "唤醒屏幕: 已点亮并自动解锁";
+    }
+
+    private static void ensureInteractive() {
+        ShellResult power = sh("dumpsys power | grep -m1 mWakefulness=", 6);
+        if (power.output.contains("Asleep") || power.output.contains("Dozing")) {
+            sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 8);
+            sleep(700);
+        }
+        if (isKeyguardShowing(currentFocus()) && unlockPin.matches("\\d{4,12}")) {
+            sh("input keyevent 82", 8);
+            sleep(500);
+            sh("input text " + unlockPin + "; input keyevent KEYCODE_ENTER", 8);
+            sleep(900);
+        }
+    }
+
+    private static String currentFocus() {
+        ShellResult focus = sh("dumpsys window 2>/dev/null | grep mCurrentFocus | tail -1", 8);
+        return focus.output;
+    }
+
+    private static boolean isKeyguardShowing(String focusOutput) {
+        if (focusOutput == null) return false;
+        return focusOutput.contains("Bouncer")
+                || focusOutput.contains("Keyguard")
+                || focusOutput.contains("NotificationShade");
+    }
+
     /**
      * Inspect the current Alipay screen and tap a payment button only when the
      * expected amount is visible and no authentication page is detected.
@@ -277,8 +341,12 @@ public final class RootHelper {
         if (!isRootAvailable()) {
             return new TapResult("ERROR", "root unavailable");
         }
+        ensureInteractive();
         ShellResult focus = sh("dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'; "
                 + "dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity'", 10);
+        if (isKeyguardShowing(focus.output)) {
+            return new TapResult("LOCKED", "设备仍在锁屏或被通知栏遮挡，无法自动付款");
+        }
         boolean alipay = focus.output.contains(ALIPAY_PACKAGE);
 
         Screen screen = readScreen();

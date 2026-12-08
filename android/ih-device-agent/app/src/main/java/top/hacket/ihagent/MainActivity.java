@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
     private EditText pairingInput;
     private CheckBox autoConfirm;
     private CheckBox rootMode;
+    private EditText unlockPin;
     private Button rootSetup;
     private Button toggleService;
     private TextView status;
@@ -59,6 +60,7 @@ public class MainActivity extends Activity {
         pairingInput = findViewById(R.id.pairingInput);
         autoConfirm = findViewById(R.id.autoConfirm);
         rootMode = findViewById(R.id.rootMode);
+        unlockPin = findViewById(R.id.unlockPin);
         rootSetup = findViewById(R.id.rootSetup);
         toggleService = findViewById(R.id.toggleService);
         status = findViewById(R.id.status);
@@ -72,6 +74,7 @@ public class MainActivity extends Activity {
         adbSerial.setText(config.adbSerial);
         autoConfirm.setChecked(config.autoConfirm);
         rootMode.setChecked(config.rootMode);
+        unlockPin.setText(config.unlockPin);
 
         findViewById(R.id.applyPairing).setOnClickListener(view -> applyPairing());
         findViewById(R.id.writeBootScript).setOnClickListener(view -> {
@@ -147,6 +150,7 @@ public class MainActivity extends Activity {
         config.adbSerial = adbSerial.getText().toString().trim();
         config.autoConfirm = autoConfirm.isChecked();
         config.rootMode = rootMode.isChecked();
+        config.unlockPin = unlockPin.getText().toString().trim();
         config.save(this);
         return config;
     }

@@ -140,6 +140,15 @@
             android:text="Root 模式（自动授权 + 点击兜底，仍需勾选上面的自动确认）"
             android:textSize="13sp" />
 
+        <EditText
+            android:id="@+id/unlockPin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:hint="锁屏数字密码（可选，只存本机，用于任务到达时自动解锁）"
+            android:inputType="numberPassword"
+            android:textSize="13sp" />
+
         <Button
             android:id="@+id/rootSetup"
             android:layout_width="match_parent"
