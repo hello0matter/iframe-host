@@ -99,13 +99,12 @@ function rewriteCheckout(rawText, render, config, siteId, secret, options = {}) 
   if (!target || !target.parent) throw new Error('Cashier link field removed by a response rule');
   target.parent[target.key] = destination;
   if (config.mode === 'vmq' && config.qr) {
-    // Keep both fields on the same signed VMQ cashier URL. The origin may also
-    // return a native payment QR, but the newer checkout UI prefers qr_code over
-    // pay_url; leaving the native value there bypasses VMQ and creates a second,
-    // inconsistent payment flow.
-    const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
-    if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
-    const qrValue = destination;
+    // pay_url is a navigation target. qr_code is loaded as an image by some
+    // origin pages, so it must use VMQ's image endpoint when one is available.
+    // Putting the signed cashier URL into both fields makes those pages try to
+    // load a 302 HTML response as an image and show “QR code failed”.
+    const qrValue = typeof options.qrImageUrl === 'string' && options.qrImageUrl.trim()
+      ? options.qrImageUrl.trim() : destination;
     const qrPath = config.qr.split('.');
     const qrTarget = resolveJsonTargets(output, config.qr)[0];
     if (!qrTarget) {
@@ -144,16 +143,18 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
     .filter(Boolean);
   const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  // The endpoint may contain the origin's native QR, but returning it would
-  // bypass the VMQ cashier and make the frontend use a second payment path.
-  // Always return the signed VMQ cashier URL in VMQ mode.
+  // The endpoint may contain the origin's native QR. Use the image generated
+  // for the matching VMQ order when the checkout request was seen; otherwise
+  // retain the signed cashier URL as a safe fallback.
   const remembered = candidates
     .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
     .find(entry => entry && entry.expires > Date.now());
   const ticket = remembered
     ? remembered.ticket
     : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
-  const destination = publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  const destination = typeof options.qrImageUrlFor === 'function'
+    ? String(options.qrImageUrlFor(payId) || '') || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket
+    : publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
   const qrPath = config.qr.split('.');
   const targets = resolveJsonTargets(output, config.qr);
   if (targets.length) {

@@ -2081,16 +2081,18 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return bufferAndRewrite(proxyRes, res, outHeaders, async raw => {
         if (checkout.mode === 'vmq' && !config.payment.enabled) throw new Error('Site payment disabled');
         let qrContent = '';
+        let qrImageUrl = '';
         if (checkout.mode === 'vmq' && vmqCheckout) {
           try {
             const order = checkoutParams(raw, checkout);
             if (order.payId && order.price) {
               const data = await vmqCheckout({ site_id: config.id, pay_id: order.payId, price: order.price, type: order.type });
               qrContent = typeof data?.qrCodeContent === 'string' ? data.qrCodeContent : '';
+              qrImageUrl = typeof data?.qrImageUrl === 'string' ? data.qrImageUrl : '';
             }
           } catch {}
         }
-        return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback), { qrContent });
+        return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback), { qrContent, qrImageUrl });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
     }
     const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
@@ -2113,6 +2115,10 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
           qrContentFor: payId => {
             const cached = getCachedVmqCheckout(config.id, payId);
             return cached ? cached.qrCodeContent : '';
+          },
+          qrImageUrlFor: payId => {
+            const cached = getCachedVmqCheckout(config.id, payId);
+            return cached ? cached.qrImageUrl : '';
           },
         });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');

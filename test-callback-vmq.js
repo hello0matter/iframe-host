@@ -228,8 +228,13 @@ async function main() {
     const payableQr = JSON.parse(rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key, { qrContent:'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
     assert.match(payableQr.data.qr_code, /^\/__ih\/vmq\/checkout\/demo\?ticket=/);
     assert.equal(payableQr.data.qr_code, payableQr.data.pay_url);
+    const payableImage = JSON.parse(rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key, { qrImageUrl:'https://hacket.top/enQrcode?url=vmq-pay' }));
+    assert.equal(payableImage.data.pay_url.startsWith('/__ih/vmq/checkout/demo?ticket='), true);
+    assert.equal(payableImage.data.qr_code, 'https://hacket.top/enQrcode?url=vmq-pay');
     const payableQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: () => 'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
     assert.match(payableQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
+    const payableImageEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrImageUrlFor: () => 'https://hacket.top/enQrcode?url=vmq-pay' }));
+    assert.equal(payableImageEndpoint.data.qr_code, 'https://hacket.top/enQrcode?url=vmq-pay');
     const fallbackQrEndpoint = JSON.parse(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17143/simplehub-qr?timezone=Asia%2FShanghai', key, '17143', { qrContentFor: () => '' }));
     assert.match(fallbackQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
     assert.equal(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/orders', key, '17143'), qrEndpoint);
