@@ -1985,7 +1985,9 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     path: up.pathname + up.search,
     method: req.method,
     headers: fwdHeaders,
-    agent: up.protocol === "https:" ? upstreamHttpsAgent : upstreamHttpAgent,
+    // Retries must open a fresh socket: a reused keep-alive socket stays pinned to one
+    // upstream node, so a stale deploy would 404 every retry instead of failing over.
+    agent: attempt > 0 ? false : (up.protocol === "https:" ? upstreamHttpsAgent : upstreamHttpAgent),
   }, proxyRes => {
     clearTimeout(upstreamTimer);
     if (!apiMode) unavailableUpstreams.delete(config.targetOrigin);
