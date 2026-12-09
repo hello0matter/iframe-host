@@ -152,9 +152,11 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
   const ticket = remembered
     ? remembered.ticket
     : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
-  const destination = typeof options.qrImageUrlFor === 'function'
-    ? String(options.qrImageUrlFor(payId) || '') || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket
-    : publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  const canonicalOrder = remembered ? readCheckoutTicket(remembered.ticket, siteId, secret) : null;
+  const cachedImage = typeof options.qrImageUrlFor === 'function'
+    ? String(options.qrImageUrlFor(payId) || (canonicalOrder?.pay_id ? options.qrImageUrlFor(canonicalOrder.pay_id) : '') || '')
+    : '';
+  const destination = cachedImage || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
   const qrPath = config.qr.split('.');
   const targets = resolveJsonTargets(output, config.qr);
   if (targets.length) {

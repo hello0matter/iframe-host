@@ -1860,7 +1860,8 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
 
   const apiMode = matchesApiProxy(config.apiProxy, parsed.pathname);
   const checkout = config.payment?.checkout;
-  const cashierRequest = checkout?.mode !== 'legacy' && req.method === 'POST' && parsed.pathname === checkout?.path;
+  const cashierRequest = checkout?.mode !== 'legacy' && req.method === 'POST' &&
+    parsed.pathname.replace(/\/$/, '') === checkout?.path.replace(/\/$/, '');
   if (cashierRequest && apiMode) return res.status(409).json({ error: 'CHECKOUT_API_PASSTHROUGH_CONFLICT' });
   if (!apiMode && config.oauthBypassPaths && config.oauthBypassPaths.some(bypassPath => parsed.pathname === bypassPath || parsed.pathname.startsWith(bypassPath + "/"))) {
     return res.writeHead(302, { Location: config.targetBase + parsed.pathname + parsed.search }).end();

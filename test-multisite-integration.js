@@ -178,7 +178,7 @@ async function main() {
   upstreamOne = createTlsUpstream(upstreamOnePort, (request, rawResponse) => {
     lastUpstreamOneHeaders = request.headers;
     lastUpstreamOneUrl = request.url;
-    if (request.url === '/checkout-integration' && request.method === 'POST') return { status: 201, contentType: 'application/json', body: JSON.stringify({ data: { ref: 'integration-order', amount: '2.00', pay_amount: '2.02', channel: 'alipay', pay_url: 'https://cashier.example.test/pay', qr_code: 'https://qr.alipay.com/origin-order' } }) };
+    if (request.url.replace(/\/$/, '') === '/checkout-integration' && request.method === 'POST') return { status: 201, contentType: 'application/json', body: JSON.stringify({ data: { ref: 'integration-order', amount: '2.00', pay_amount: '2.02', channel: 'alipay', pay_url: 'https://cashier.example.test/pay', qr_code: 'https://qr.alipay.com/origin-order' } }) };
     if (request.url.startsWith('/checkout-integration-qr')) return { contentType: 'application/json', body: JSON.stringify({ data: { order_id: 17143, out_trade_no: 'integration-order', qr_code: 'https://qr.alipay.com/origin-qr-endpoint' } }) };
     if (request.url.startsWith('/v1/')) {
       if (['/v1/stream', '/v1/disconnect', '/v1/idle'].includes(request.url)) {
@@ -878,6 +878,9 @@ return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.p
   assert.ok(vmqCheckout.response.headers.get('cache-control').includes('no-store'));
   const ticket = new URL(vmqCheckout.json.data.pay_url, apiUrl('')).searchParams.get('ticket');
   assert.strictEqual(require('./site-checkout').readCheckoutTicket(ticket, 'default', 'test-only-integration-key-not-production').price, '2.00');
+  const cashierPostWithSlash = await request(`http://127.0.0.1:${proxyPort}/one/checkout-integration/`, { method: 'POST' });
+  assert.strictEqual(cashierPostWithSlash.response.status, 201);
+  assert.match(cashierPostWithSlash.json.data.pay_url, /^\/__ih\/vmq\/checkout\/default\?ticket=/);
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: { ...cashier, mode: 'origin' } } }) });
   assert.strictEqual((await cashierPost()).json.data.pay_url, 'https://cashier.example.test/pay');
   await api('/api/sites/default', token, { method: 'PUT', body: JSON.stringify({ payment: { enabled: true, checkout: cashier } }) });

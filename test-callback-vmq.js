@@ -223,6 +223,8 @@ async function main() {
     const aliasTicket = readCheckoutTicket(new URL(aliasRewritten.data.qr_code).searchParams.get('ticket'), site.id, key);
     assert.equal(aliasTicket.pay_id, 'sub2_orders_17144');
     assert.equal(aliasTicket.price, '2.00');
+    const aliasImageEndpoint = JSON.parse(rewriteCheckoutQr(aliasQrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17144/simplehub-qr?timezone=Asia%2FShanghai', key, '17144', { qrImageUrlFor: id => id === 'sub2_orders_17144' ? 'https://hacket.top/enQrcode?url=vmq-pay' : '' }));
+    assert.equal(aliasImageEndpoint.data.qr_code, 'https://hacket.top/enQrcode?url=vmq-pay');
     // VMQ mode always exposes the signed cashier in both fields; the origin's
     // native QR must not bypass the VMQ callback flow.
     const payableQr = JSON.parse(rewriteCheckout(ticketOrder, text => text, normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code' }), site.id, key, { qrContent:'https://qr.alipay.com/2m611470u7ertj82lsoqc26?t=1' }));
