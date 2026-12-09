@@ -99,12 +99,10 @@ function rewriteCheckout(rawText, render, config, siteId, secret, options = {}) 
   if (!target || !target.parent) throw new Error('Cashier link field removed by a response rule');
   target.parent[target.key] = destination;
   if (config.mode === 'vmq' && config.qr) {
-    // pay_url is a navigation target. qr_code is loaded as an image by some
-    // origin pages, so it must use VMQ's image endpoint when one is available.
-    // Putting the signed cashier URL into both fields makes those pages try to
-    // load a 302 HTML response as an image and show “QR code failed”.
-    const qrValue = typeof options.qrImageUrl === 'string' && options.qrImageUrl.trim()
-      ? options.qrImageUrl.trim() : destination;
+    // The upstream checkout expects qr_code to contain a payment payload;
+    // pay_url remains the VMQ cashier page used for navigation.
+    const qrValue = typeof options.qrContent === 'string' && options.qrContent.trim()
+      ? options.qrContent.trim() : destination;
     const qrPath = config.qr.split('.');
     const qrTarget = resolveJsonTargets(output, config.qr)[0];
     if (!qrTarget) {
@@ -143,9 +141,9 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
     .filter(Boolean);
   const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  // The endpoint may contain the origin's native QR. Use the image generated
-  // for the matching VMQ order when the checkout request was seen; otherwise
-  // retain the signed cashier URL as a safe fallback.
+  // Replace the origin QR payload with the VMQ payload for this same order.
+  // If this process has no matching VMQ cache entry, preserve the signed
+  // cashier fallback so the response never exposes the origin payment QR.
   const remembered = candidates
     .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
     .find(entry => entry && entry.expires > Date.now());
@@ -153,10 +151,10 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
     ? remembered.ticket
     : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
   const canonicalOrder = remembered ? readCheckoutTicket(remembered.ticket, siteId, secret) : null;
-  const cachedImage = typeof options.qrImageUrlFor === 'function'
-    ? String(options.qrImageUrlFor(payId) || (canonicalOrder?.pay_id ? options.qrImageUrlFor(canonicalOrder.pay_id) : '') || '')
+  const qrContent = typeof options.qrContentFor === 'function'
+    ? String(options.qrContentFor(payId) || (canonicalOrder?.pay_id ? options.qrContentFor(canonicalOrder.pay_id) : '') || '')
     : '';
-  const destination = cachedImage || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
+  const destination = qrContent || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
   const qrPath = config.qr.split('.');
   const targets = resolveJsonTargets(output, config.qr);
   if (targets.length) {
