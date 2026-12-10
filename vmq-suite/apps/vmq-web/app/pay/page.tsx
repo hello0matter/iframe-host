@@ -195,10 +195,21 @@ function PayPageContent() {
                 <div className="text-lg font-bold text-danger">{t("orderExpired")}</div>
                 <div className="text-sm text-subtle">{t("orderExpiredSubtitle")}</div>
               </div>
+            ) : !order.payUrl ? (
+              <div className="py-6 space-y-3">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-warning/10 text-3xl font-bold text-warning">
+                  !
+                </div>
+                <div className="text-lg font-bold text-warning">{t("orderMissingPaymentQr")}</div>
+                <div className="text-sm text-subtle">{t("orderMissingPaymentQrSubtitle")}</div>
+              </div>
             ) : (
               qrcodeSrc && (
-                <div className="inline-block p-4 bg-white rounded-2xl shadow-inner">
-                  <img src={qrcodeSrc} alt="payment qr code" className="w-56 h-56 object-contain" />
+                <div className="space-y-2">
+                  <div className="inline-block p-4 bg-white rounded-2xl shadow-inner">
+                    <img src={qrcodeSrc} alt="payment qr code" className="w-56 h-56 object-contain" />
+                  </div>
+                  <div className="text-xs text-subtle">{t("orderWaitingPaymentSubtitle")}</div>
                 </div>
               )
             )}

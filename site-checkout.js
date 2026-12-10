@@ -1,5 +1,5 @@
 const { createHmac, timingSafeEqual } = require('node:crypto');
-const { resolveJsonTargets } = require('./json-path');
+const { resolveJsonTargets, getJsonPath } = require('./json-path');
 
 const CHANNELS = new Map([
   ['1', '1'], ['wechat', '1'], ['weixin', '1'], ['wxpay', '1'], ['simplehub_wxpay', '1'],
@@ -72,17 +72,68 @@ function readCheckoutTicket(ticket, siteId, secret, now = Date.now()) {
   } catch { return null; }
 }
 
+function amountFor(raw, config) {
+  if (config.amount) {
+    const value = getJsonPath(raw, config.amount);
+    if (value == null || String(value).trim() === '') return '';
+    return String(value);
+  }
+  return raw && raw.amount != null ? String(raw.amount) : '';
+}
+
+function fallbackAmount(raw) {
+  const paths = ['data.pay_amount', 'pay_amount', 'data.reallyPrice', 'reallyPrice', 'data.amount', 'amount'];
+  for (const path of paths) {
+    const value = getJsonPath(raw, path);
+    if (value != null && String(value).trim() !== '') return String(value);
+  }
+  return '';
+}
+
+function channelFor(raw, config) {
+  const channel = config.channel ? getJsonPath(raw, config.channel) : undefined;
+  return /wh?x|wechat|weixin/i.test(String(channel ?? '')) ? '1' : '2';
+}
+
+function checkoutPrice(price) {
+  const value = String(price ?? '');
+  if (!/^\d{1,12}(?:\.\d{1,4})?$/.test(value)) return '';
+  const [whole, fraction = ''] = value.split('.');
+  if (fraction.length <= 2) return value;
+  const rounded = (whole + (fraction[2] >= '5' ? 1n : 0n).toString()).replace(/^0+(?=\d)/, '');
+  return rounded + (fraction.slice(0, 2) ? '.' + fraction.slice(0, 2) : '');
+}
+
+function alignPrice(price, raw) {
+  const origin = raw == null ? '' : String(raw);
+  const rounded = checkoutPrice(price);
+  if (!rounded || !(Number(rounded) > 0)) return rounded;
+  if (!MONEY.test(origin) || Number(origin).toFixed(2) === rounded) return rounded;
+  const cents = Number(rounded.replace('.', ''));
+  for (let delta = 1; delta <= 99; delta++) {
+    for (const value of [cents + delta, cents - delta]) {
+      const candidate = (value / 100).toFixed(2);
+      if (value > 0 && MONEY.test(candidate) && candidate !== origin) return candidate;
+    }
+  }
+  return rounded;
+}
+
+function aliasOrderIds(raw) {
+  return ['data.order_id', 'data.orderId', 'data.id', 'order_id', 'orderId', 'id']
+    .map(path => String(resolveJsonTargets(raw, path)[0]?.value ?? ''))
+    .filter(alias => ORDER.test(alias));
+}
+
 function issueDestination(siteId, payId, raw, config, secret) {
-  const amount = config.amount ? resolveJsonTargets(raw, config.amount)[0]?.value : undefined;
-  const price = amount == null ? '' : String(amount);
-  const type = /wh?x|wechat|weixin/i.test(String(config.channel || '')) ? '1' : '2';
+  const price = amountFor(raw, config);
+  const type = channelFor(raw, config);
   if (!ORDER.test(payId) || !MONEY.test(price) || Number(price) <= 0) throw new Error('Invalid cashier order data');
   const ticket = issueCheckoutTicket(siteId, { pay_id: payId, price: Number(price).toFixed(2), type }, secret);
   const expires = Date.now() + TTL;
   CHECKOUT_TICKETS.set(siteId + ':' + payId, { ticket, expires });
-  for (const path of ['data.order_id', 'data.orderId', 'data.id', 'order_id', 'orderId', 'id']) {
-    const alias = String(resolveJsonTargets(raw, path)[0]?.value ?? '');
-    if (ORDER.test(alias) && alias !== payId) CHECKOUT_TICKETS.set(siteId + ':' + alias, { ticket, expires });
+  for (const alias of aliasOrderIds(raw)) {
+    if (alias !== payId) CHECKOUT_TICKETS.set(siteId + ':' + alias, { ticket, expires });
   }
   return '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
 }
@@ -133,27 +184,39 @@ function rewriteCheckoutQr(rawText, config, siteId, url, secret, orderId = '', o
   const publicOrigin = String(process.env.IH_VMQ_CHECKOUT_ORIGIN || '').replace(/\/$/, '');
   if (!/^https:\/\/[^/?#@\s]+$/i.test(publicOrigin)) throw new Error('VMQ checkout origin is not configured');
   const responseOrder = config.order ? resolveJsonTargets(output, config.order)[0]?.value : undefined;
-  const fallbackOrder = ['data.out_trade_no', 'data.order_id', 'data.orderId', 'out_trade_no', 'order_id', 'orderId']
+  const fallbackOrder = ['data.out_trade_no', 'data.order_id', 'data.orderId', 'data.id', 'out_trade_no', 'order_id', 'orderId', 'id']
     .map(path => resolveJsonTargets(output, path)[0]?.value)
     .find(value => /^[A-Za-z0-9_.:-]{1,128}$/.test(String(value ?? '')));
-  const candidates = [orderId, responseOrder, fallbackOrder]
+  const candidates = [...new Set([responseOrder, fallbackOrder, orderId, ...aliasOrderIds(output)]
     .map(value => String(value ?? '').match(/^[A-Za-z0-9_.:-]{1,128}$/)?.[0] || '')
-    .filter(Boolean);
+    .filter(Boolean))];
   const payId = candidates[0] || '';
   if (!payId) throw new Error('Cashier QR endpoint order id is missing');
-  // Replace the origin QR payload with the VMQ payload for this same order.
-  // If this process has no matching VMQ cache entry, preserve the signed
-  // cashier fallback so the response never exposes the origin payment QR.
-  const remembered = candidates
-    .map(candidate => CHECKOUT_TICKETS.get(siteId + ':' + candidate))
-    .find(entry => entry && entry.expires > Date.now());
-  const ticket = remembered
-    ? remembered.ticket
-    : issueCheckoutTicket(siteId, { pay_id: payId, price: '1.00', type: '2', qr_only: true }, secret);
-  const canonicalOrder = remembered ? readCheckoutTicket(remembered.ticket, siteId, secret) : null;
-  const qrContent = typeof options.qrContentFor === 'function'
-    ? String(options.qrContentFor(payId) || (canonicalOrder?.pay_id ? options.qrContentFor(canonicalOrder.pay_id) : '') || '')
-    : '';
+  // The origin endpoint returns payment text, not an image. Reuse the remembered
+  // VMQ order for the same origin order; otherwise create a signed fallback
+  // ticket with this endpoint's real amount and channel instead of placeholders.
+  let order = null;
+  let ticket = '';
+  for (const candidate of candidates) {
+    const remembered = CHECKOUT_TICKETS.get(siteId + ':' + candidate);
+    if (!remembered || remembered.expires <= Date.now()) continue;
+    ticket = remembered.ticket;
+    order = readCheckoutTicket(remembered.ticket, siteId, secret);
+    if (order) break;
+  }
+  if (!order) {
+    const amount = amountFor(output, config) || fallbackAmount(output);
+    const fallbackPrice = alignPrice(Number(amount) > 0 ? amount : 0.01, amount);
+    const type = channelFor(output, config);
+    order = { pay_id: payId, price: fallbackPrice, type };
+    ticket = issueCheckoutTicket(siteId, order, secret);
+    const expires = Date.now() + TTL;
+    for (const candidate of candidates) CHECKOUT_TICKETS.set(siteId + ':' + candidate, { ticket, expires });
+  }
+  const qrContentFor = typeof options.qrContentFor === 'function' ? options.qrContentFor : () => '';
+  const qrContent = candidates
+    .map(candidate => String(qrContentFor(candidate) || (order.pay_id ? qrContentFor(order.pay_id) : '') || ''))
+    .find(Boolean) || '';
   const destination = qrContent || publicOrigin + '/__ih/vmq/checkout/' + encodeURIComponent(siteId) + '?ticket=' + ticket;
   const qrPath = config.qr.split('.');
   const targets = resolveJsonTargets(output, config.qr);

@@ -2082,14 +2082,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return bufferAndRewrite(proxyRes, res, outHeaders, async raw => {
         if (checkout.mode === 'vmq' && !config.payment.enabled) throw new Error('Site payment disabled');
         let qrContent = '';
-        if (checkout.mode === 'vmq' && vmqCheckout) {
-          try {
-            const order = checkoutParams(raw, checkout);
-            if (order.payId && order.price) {
-              const data = await vmqCheckout({ site_id: config.id, pay_id: order.payId, price: order.price, type: order.type });
-              qrContent = typeof data?.qrCodeContent === 'string' ? data.qrCodeContent : '';
-            }
-          } catch {}
+        if (checkout.mode === 'vmq') {
+          const order = checkoutParams(raw, checkout);
+          if (!order.payId || !order.price) throw new Error('Cashier order data is missing');
+          if (!vmqCheckout) throw new Error('VMQ checkout service is unavailable');
+          const data = await vmqCheckout({ site_id: config.id, pay_id: order.payId, price: order.price, type: order.type });
+          qrContent = typeof data?.qrCodeContent === 'string' ? data.qrCodeContent : '';
+          if (!qrContent) throw new Error('VMQ checkout payment content is missing');
         }
         return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback), { qrContent });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
@@ -2111,9 +2110,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
         if (!config.payment.enabled) throw new Error('Site payment disabled');
         return rewriteCheckoutQr(raw, checkout, config.id, parsed.pathname + parsed.search, checkoutSecret(config.externalCallback), decodeURIComponent(orderId), {
-          qrContentFor: payId => {
-            const cached = getCachedVmqCheckout(config.id, payId);
-            return cached ? cached.qrCodeContent : '';
+          qrContentFor: (...payIds) => {
+            for (const payId of payIds) {
+              if (!payId) continue;
+              const cached = getCachedVmqCheckout(config.id, payId);
+              if (cached?.qrCodeContent) return cached.qrCodeContent;
+            }
+            return '';
           },
         });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');

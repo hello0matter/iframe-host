@@ -223,6 +223,44 @@ async function main() {
     const aliasTicket = readCheckoutTicket(new URL(aliasRewritten.data.qr_code).searchParams.get('ticket'), site.id, key);
     assert.equal(aliasTicket.pay_id, 'sub2_orders_17144');
     assert.equal(aliasTicket.price, '2.00');
+    const coldMissingOrder = 'sub2_orders_17146';
+    const coldMissingEndpoint = JSON.stringify({ code:0, data:{ order_id:17146, out_trade_no:coldMissingOrder, pay_amount:3.02, payment_type:'wxpay', qr_code:'https://qr.alipay.com/2m611470u7ertj82lsoqc26' } });
+    const coldMissingConfig = normalizeCheckout({ mode:'vmq', path:'/api/orders', link:'data.pay_url', amount:'data.pay_amount', order:'data.out_trade_no', channel:'data.payment_type', qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });
+    const coldMissingQr = JSON.parse(rewriteCheckoutQr(coldMissingEndpoint, coldMissingConfig, site.id, '/api/v1/payment/orders/17146/simplehub-qr', key, '17146'));
+    const coldMissingOrderData = readCheckoutTicket(new URL(coldMissingQr.data.qr_code).searchParams.get('ticket'), site.id, key);
+    assert.equal(coldMissingOrderData.pay_id, coldMissingOrder);
+    assert.equal(coldMissingOrderData.price, '3.02');
+    assert.equal(coldMissingOrderData.type, '1');
+    const productionMapping = normalizeCheckout({ mode:'vmq', path:'/api/v1/payment/orders', link:'data.pay_url', amount:'data.amount', order:'data.out_trade_no', channel:'data.payment_type', qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });
+    const productionEndpoint = JSON.stringify({ code:0, data:{ order_id:17148, out_trade_no:'sub2_orders_17148', pay_amount:0.73, payment_type:'simplehub_alipay', qr_code:'https://qr.alipay.com/origin' } });
+    const productionQr = JSON.parse(rewriteCheckoutQr(productionEndpoint, productionMapping, site.id, '/api/v1/payment/orders/17148/simplehub-qr', key, '17148'));
+    const productionOrder = readCheckoutTicket(new URL(productionQr.data.qr_code).searchParams.get('ticket'), site.id, key);
+    assert.equal(productionOrder.pay_id, 'sub2_orders_17148');
+    assert.equal(productionOrder.price, '0.73');
+    assert.equal(productionOrder.type, '2');
+    assert.doesNotMatch(productionQr.data.qr_code, /qr\.alipay\.com/);
+    const coldCall = await fetch(checkoutUrl, {method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer test'}, body:JSON.stringify({site_id:'demo',pay_id:'cold-order-17147',price:'3.02',type:'1'})});
+    assert.equal(coldCall.status, 201);
+    assert.equal(requests.at(-1).payId, 'cold-order-17147');
+    assert.equal(requests.at(-1).price, '3.02');
+    assert.equal(requests.at(-1).type, '1');
+    const coldQrEndpoint = JSON.stringify({ code:0, data:{ order_id:17147, out_trade_no:'cold-order-17147', pay_amount:3.02, payment_type:'wxpay', qr_code:'https://qr.alipay.com/2m611470u7ertj82lsoqc26' } });
+    const coldQrConfig = normalizeCheckout({ mode:'vmq', path:'/api/orders', link:'data.pay_url', amount:'data.pay_amount', order:'data.out_trade_no', channel:'data.payment_type', qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });
+    const coldQr = JSON.parse(rewriteCheckoutQr(coldQrEndpoint, coldQrConfig, site.id, '/api/v1/payment/orders/17147/simplehub-qr', key, '17147'));
+    const coldTicket = new URL(coldQr.data.qr_code).searchParams.get('ticket');
+    const coldOrder = readCheckoutTicket(coldTicket, site.id, key);
+    assert.equal(coldOrder.pay_id, 'cold-order-17147');
+    assert.equal(coldOrder.price, '3.02');
+    assert.equal(coldOrder.type, '1');
+    const beforeColdOpen = requests.length;
+    const coldPath = '/__ih/vmq/checkout/demo?' + new URLSearchParams({ticket:new URL(coldQr.data.qr_code).searchParams.get('ticket')});
+    const coldOpen = await fetch('http://127.0.0.1:' + server.address().port + coldPath, {redirect:'manual'});
+
+    assert.equal(coldOpen.status, 302);
+    assert.equal(requests.length, beforeColdOpen + 1);
+    assert.equal(requests.at(-1).payId, 'cold-order-17147');
+    assert.equal(requests.at(-1).price, '3.02');
+    assert.equal(requests.at(-1).type, '1');
     const aliasQrContentEndpoint = JSON.parse(rewriteCheckoutQr(aliasQrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17144/simplehub-qr?timezone=Asia%2FShanghai', key, '17144', { qrContentFor: id => id === 'sub2_orders_17144' ? 'https://qr.alipay.com/vmq-pay' : '' }));
     assert.equal(aliasQrContentEndpoint.data.qr_code, 'https://qr.alipay.com/vmq-pay');
     // The cashier link opens the VMQ page, while qr_code contains the VMQ payment payload
@@ -241,8 +279,9 @@ async function main() {
     assert.match(fallbackQrEndpoint.data.qr_code, /^https:\/\/[^/]+\/__ih\/vmq\/checkout\/demo\?ticket=/);
     assert.equal(rewriteCheckoutQr(qrEndpoint, qrEndpointConfig, site.id, '/api/v1/orders', key, '17143'), qrEndpoint);
     site.payment.checkout = originMode;
+    const beforeClosedLink = requests.length;
     assert.equal((await fetch(signedLink,{redirect:'manual'})).status,404);
-    assert.equal(requests.length,6);
+    assert.equal(requests.length,beforeClosedLink);
     console.log('PASS: VMQ signed callback, admin and public checkout, script handoff, QR variables, failure handling and authentication. Only local mock orders were created.');
   } finally {
     if(server) await new Promise(r=>server.close(r));
