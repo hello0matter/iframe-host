@@ -63,17 +63,37 @@ function PayPageContent() {
     }
   }, [orderId, accessToken])
 
+  async function confirmTerminalState() {
+    try {
+      const res = await vmqApi.getOrder(orderId, accessToken)
+      if (res.code === 1 && res.data?.state === 1) {
+        setOrder(res.data)
+        setOrderState(1)
+        setCountdownText("")
+        stopPoll()
+        stopCountdown()
+        void redirectToMerchant()
+        return true
+      }
+    } catch (e) { /* keep the closed state when confirmation fails */ }
+    return false
+  }
+
   function startCountdown(ord: CreateOrderRes) {
     stopCountdown()
     const deadline = ord.date + ord.timeOut * 60_000
-    
-    const tick = () => {
+    let confirming = false
+
+    const tick = async () => {
       const left = deadline - Date.now()
       if (left <= 0) {
-        setCountdownText(t("orderExpired"))
-        setOrderState(-1)
+        if (confirming) return
+        confirming = true
         stopCountdown()
         stopPoll()
+        if (await confirmTerminalState()) return
+        setCountdownText(t("orderExpired"))
+        setOrderState(-1)
         return
       }
       const sec = Math.floor(left / 1000)
