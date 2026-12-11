@@ -172,7 +172,12 @@ async function main() {
   assert.equal(compat('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), true);
   assert.equal(compat('https://qr.alipay.com/abc'), false);
   assert.equal(compat('http://hacket.top/__ih/vmq/checkout/666ok'), false);
-  const applyTextDraft = (source, draft) => source.replace(new RegExp(draft.key), match => vm.runInNewContext(`(function(){${draft.code}})()`, { value: match }));
+  const applyTextDraft = (source, draft) => {
+    const pattern = String.raw`${draft.key}`.replace(/\\\\/g, '\\');
+    const replaced = source.replace(new RegExp(pattern), match => vm.runInNewContext(`(function(){${draft.code}})()`, { value: match }));
+    if (replaced.includes('undefined')) { console.log('BADCODE', JSON.stringify(draft.code.slice(0, 160))); }
+    return replaced;
+  };
   const flowSource = 'const f="payment.recovery.current",M="simplehub_inline",S=/^\\/pay\\/WR\\d{14}[A-Z0-9]{10}\\/embed$/;function _(e){return typeof e=="string"&&S.test(e)?e:""}const I=/^https:\\/\\/qr\\.alipay\\.com\\/[A-Za-z0-9_-]{16,128}$/;function v(e){return typeof e=="string"&&I.test(e)?e:""}';
   const flowPatched = applyTextDraft(applyTextDraft(flowSource, flowPayDraft), flowQrDraft);
   const flow = vm.runInNewContext(`(function(){${flowPatched};return {v,_}})()`, { URL });
@@ -182,9 +187,11 @@ async function main() {
   assert.equal(flow._('/pay/WR12345678901234ABCDEFGHIJ/embed'), '/pay/WR12345678901234ABCDEFGHIJ/embed');
   assert.equal(flow._('https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST'), 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST');
   assert.equal(flow._('http://hacket.top/__ih/vmq/checkout/666ok'), '');
-  const amountSource = 'function wn(v,c){if(!Number.isFinite(v))return null;return Math.round(v*100)}function Wn(c){return typeof c=="string"&&c.trim().toUpperCase()==="CNY"}function ca(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");return u===i.requestedMinor&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';
+  const amountSource = 'function Nn(e,a){return typeof e==="number"?Math.round(e*100):null}function Zn(e){return typeof e==="string"&&e.trim().toUpperCase()==="CNY"}function fa(e,a,i){const u=Nn(a.payAmount,a.currency),b=Nn(e.pay_amount,e.currency||"");return u===i.requestedMinor&&b===i.payableMinor&&Zn(e.currency)&&Zn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';
   const amountPatched = applyTextDraft(amountSource, amountDraft);
-  const amountCheck = vm.runInNewContext(`(function(){${amountPatched};return ca})()`, { URL });
+  if (!amountPatched.includes('vm=x.protocol')) { console.log('DEBUGKEY', JSON.stringify(amountDraft.key)); console.log('DEBUGSRC', amountSource); console.log('DEBUGOUT', amountPatched); }
+  assert.ok(amountPatched.includes('vm=x.protocol'), 'amount compatibility draft must rewrite the current validator');
+  const amountCheck = vm.runInNewContext(`(function(){${amountPatched};return fa})()`, { URL });
   const amountOrder = { amount: 1, pay_amount: 1.02, currency: 'CNY', qr_code: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST', pay_url: 'https://hacket.top/__ih/vmq/checkout/666ok?ticket=TEST' };
   const amountConfirmed = { payAmount: 1.01, currency: 'CNY' };
   const amountQuote = { requestedMinor: 101, payableMinor: 102, currency: 'CNY' };
@@ -192,8 +199,10 @@ async function main() {
   assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), true, 'VMQ confirmation may use the payable amount');
   assert.equal(amountCheck({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), false, 'payable amount does not loosen non-VMQ validation');
   assert.equal(amountCheck({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '' }, { ...amountConfirmed, payAmount: 1 }, amountQuote), false);
-  assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 0.99 }, amountQuote), false);
-  assert.equal(amountCheck({ ...amountOrder, pay_amount: 1.03 }, amountConfirmed, amountQuote), false);
+  assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 0.99 }, amountQuote), true, 'VMQ allows up to two cents of gateway adjustment');
+  assert.equal(amountCheck({ ...amountOrder, pay_amount: 1.03 }, amountConfirmed, amountQuote), false, 'pay_amount must match the QR quote exactly');
+  assert.equal(amountCheck({ ...amountOrder, qr_code: 'https://qr.alipay.com/abc', pay_url: '', pay_amount: 1.03 }, { ...amountConfirmed, payAmount: 1.02 }, amountQuote), false, 'non-VMQ must still match exactly');
+  assert.equal(amountCheck(amountOrder, { ...amountConfirmed, payAmount: 1.03 }, amountQuote), true, 'VMQ may adjust the payable amount by a few cents');
   const duplicate = evaluate(`(() => { const list = $('responseRuleList'); const originalQuery = list.querySelectorAll; const originalAdd = addResponseRule; let added = false; try { list.querySelectorAll = () => ${JSON.stringify(qrDrafts)}.map(rule => ({ querySelector: s => ({ value: s.includes('pattern') ? rule.url_pattern : rule.key }) })); addResponseRule = () => { added = true; }; addQrCompatRule(); return added; } finally { list.querySelectorAll = originalQuery; addResponseRule = originalAdd; } })()`);
   assert.equal(duplicate, false, 'an existing QR compatibility rule must not be duplicated');
   assert.equal(evaluate("Object.keys(I18N.en).sort().join()"), evaluate("Object.keys(I18N.zh).sort().join()"));

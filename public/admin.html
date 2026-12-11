@@ -2192,10 +2192,8 @@ return 'function ' + name + '(e){if(typeof e!="string")return "";if(I.test(e))re
   const flowPayCode = `const name = String(value).split('(')[0].replace('function', '').trim();
 if (!name) return undefined;
 return 'function ' + name + '(e){if(typeof e!="string")return "";if(S.test(e))return e;try{var u=new URL(e);return u.protocol==="https:"&&u.pathname.indexOf("/__ih/vmq/checkout/")===0?e:""}catch(x){return ""}}';`;
-  const amountKey = String.raw`function [A-Za-z_$][\w$]*\(e,a,i\)\{const u=wn\(a\.payAmount,a\.currency\)[^}]*\}`;
-  const amountCode = `const name = String(value).match(/^function\\s+([A-Za-z_$][\\w$]*)/)?.[1];
-if (!name) return undefined;
-return 'function ' + name + '(e,a,i){const u=wn(a.payAmount,a.currency),A=wn(e.pay_amount,e.currency||"");var vmq=false;try{var x=new URL(String(e.qr_code||e.pay_url||""));vmq=x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(_){}return u!==null&&A!==null&&(u===i.requestedMinor||(vmq&&(u===i.payableMinor||Math.abs(u-i.requestedMinor)<=1)))&&A===i.payableMinor&&Wn(e.currency)&&Wn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';`;
+  const amountKey = String.raw`function [A-Za-z_$][\w$]*\(e,a,i\)\{const u=Nn\(a\.payAmount,a\.currency\),b=Nn\(e\.pay_amount,e\.currency\|\|""\);return u===i\.requestedMinor[\s\S]{0,260}?\}`;
+  const amountCode = "const name = String(value).match(/^function\\s+([A-Za-z_$][\\w$]*)/)?.[1];\nif (!name) return undefined;\nreturn 'function ' + name + '(e,a,i){function m(v){return Number.isFinite(v)?Math.round(v*100):null}var u=m(a.payAmount),b=m(e.pay_amount);if(u===null||b===null)return false;var vm=false;try{var x=new URL(String(e.pay_url||e.qr_code||\"\"));vm=x.protocol===\"https:\"&&x.pathname.indexOf(\"/__ih/vmq/checkout/\")===0}catch(_){}if(vm)return b===i.payableMinor&&(u===i.requestedMinor||u===i.payableMinor||Math.abs(u-i.requestedMinor)<=2)&&Zn(e.currency)&&Zn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0;return u===i.requestedMinor&&b===i.payableMinor&&Zn(e.currency)&&Zn(a.currency)&&Number.isFinite(e.amount)&&e.amount>0}';\n";
   const rules = [
     { pattern: paymentViewPattern, key: paymentViewKey, code: `return 'return (function(u){try{var x=new URL(u);return x.protocol==="https:"&&x.pathname.indexOf("/__ih/vmq/checkout/")===0}catch(e){return false}})(arguments[0])';` },
     { pattern: paymentViewPattern, key: amountKey, code: amountCode },
