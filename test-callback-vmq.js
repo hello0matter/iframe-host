@@ -185,7 +185,8 @@ async function main() {
     assert.equal(JSON.parse(rewriteCheckout(raw, display, originMode, site.id)).data.pay_url, 'https://origin.example.test/pay');
     const converted = JSON.parse(rewriteCheckout(raw, display, site.payment.checkout, site.id, key));
     assert.equal(converted.data.amount, '2.40');
-    assert.throws(() => rewriteCheckout(raw, display, { ...site.payment.checkout, amount:'data.absent' }, site.id, key), /Invalid cashier order data/);
+    assert.throws(() => rewriteCheckout(JSON.stringify({ data:{ ref:'missing-amount', channel:'simplehub_alipay', pay_url:'https://origin.example.test/pay' } }), display, { ...site.payment.checkout, amount:'data.absent' }, site.id, key), /Invalid cashier order data/);
+    assert.equal(readCheckoutTicket(new URL(converted.data.pay_url, publicUrl).searchParams.get('ticket'), site.id, key).price, '2.02');
     const signedLink = new URL(converted.data.pay_url, publicUrl);
     const ticket = signedLink.searchParams.get('ticket');
     assert.equal(readCheckoutTicket(ticket, 'other', key), null);
@@ -206,7 +207,7 @@ async function main() {
     assert.equal((await fetch(signedLink,{redirect:'manual'})).status,302);
     assert.equal(requests.length,6);
     assert.equal(requests.at(-1).payId,'signed-checkout-1');
-    assert.equal(requests.at(-1).price,'2.00');
+    assert.equal(requests.at(-1).price,'2.02');
     assert.equal(requests.at(-1).type,'2');
     const qrEndpointConfig = normalizeCheckout({ mode:'vmq', ...mapping, qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });
     const ticketOrder = JSON.stringify({ data:{ ref:'17143', amount:'2.00', pay_amount:'2.02', channel:'simplehub_alipay', pay_url:'https://origin.example.test/pay' } });
@@ -222,7 +223,7 @@ async function main() {
     const aliasRewritten = JSON.parse(rewriteCheckoutQr(aliasQrEndpoint, qrEndpointConfig, site.id, '/api/v1/payment/orders/17144/simplehub-qr?timezone=Asia%2FShanghai', key, '17144'));
     const aliasTicket = readCheckoutTicket(new URL(aliasRewritten.data.qr_code).searchParams.get('ticket'), site.id, key);
     assert.equal(aliasTicket.pay_id, 'sub2_orders_17144');
-    assert.equal(aliasTicket.price, '2.00');
+    assert.equal(aliasTicket.price, '2.02');
     const coldMissingOrder = 'sub2_orders_17146';
     const coldMissingEndpoint = JSON.stringify({ code:0, data:{ order_id:17146, out_trade_no:coldMissingOrder, pay_amount:3.02, payment_type:'wxpay', qr_code:'https://qr.alipay.com/2m611470u7ertj82lsoqc26' } });
     const coldMissingConfig = normalizeCheckout({ mode:'vmq', path:'/api/orders', link:'data.pay_url', amount:'data.pay_amount', order:'data.out_trade_no', channel:'data.payment_type', qr:'data.qr_code', qrUrl:'^/api/v1/payment/orders/[^/]+/simplehub-qr(?:[?#]|$)' });

@@ -73,21 +73,22 @@ function readCheckoutTicket(ticket, siteId, secret, now = Date.now()) {
 }
 
 function amountFor(raw, config) {
+  // The origin page charges its own pay_amount (which can include a gateway
+  // cent adjustment). VMQ must create the same amount or the transfer cannot
+  // be matched to this origin order.
+  const payable = ['data.pay_amount', 'pay_amount', 'data.reallyPrice', 'reallyPrice']
+    .map(path => getJsonPath(raw, path))
+    .find(value => value != null && String(value).trim() !== '');
+  if (payable != null) {
+    const text = String(payable).trim();
+    if (/^\d{1,12}(?:\.\d{1,4})?$/.test(text)) return text;
+  }
   if (config.amount) {
     const value = getJsonPath(raw, config.amount);
     if (value == null || String(value).trim() === '') return '';
     return String(value);
   }
   return raw && raw.amount != null ? String(raw.amount) : '';
-}
-
-function fallbackAmount(raw) {
-  const paths = ['data.pay_amount', 'pay_amount', 'data.reallyPrice', 'reallyPrice', 'data.amount', 'amount'];
-  for (const path of paths) {
-    const value = getJsonPath(raw, path);
-    if (value != null && String(value).trim() !== '') return String(value);
-  }
-  return '';
 }
 
 function channelFor(raw, config) {
