@@ -1852,7 +1852,20 @@ function readRuleRequestBody(req) {
   });
 }
 
-async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService, vmqCheckout = null) {
+function rewriteSettledOriginOrder(raw, paid) {
+  try {
+    const body = JSON.parse(raw);
+    const root = body && body.data && typeof body.data === 'object' ? body.data : body;
+    if (!root || typeof root !== 'object' || !root.out_trade_no) return raw;
+    if (String(root.out_trade_no) !== String(paid.order_ref || '')) return raw;
+    root.status = 'COMPLETED';
+    if (root.paid_at == null) root.paid_at = paid.settled_at || new Date().toISOString();
+    if (root.completed_at == null) root.completed_at = paid.settled_at || new Date().toISOString();
+    return JSON.stringify(body);
+  } catch { return raw; }
+}
+
+async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService, vmqCheckout = null, paymentService = null) {
   const config = site;
   let parsed;
   try { parsed = new URL(upstreamPath, "http://proxy.local"); }
@@ -2093,7 +2106,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
         return rewriteCheckout(raw, text => applyBodyRules(rewriteJson(text, origin, prefix, rules)), checkout, config.id, checkoutSecret(config.externalCallback), { qrContent });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_MAPPING_OR_SETUP_INVALID');
     }
-    const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
+const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
     const qrEndpointRequest = qrCheckoutMode && checkout.qrUrl &&
       (() => { try { return new RegExp(checkout.qrUrl).test(parsed.pathname + parsed.search); } catch { return false; } })();
     if (qrEndpointRequest && proxyRes.statusCode >= 200 && proxyRes.statusCode < 400) {
@@ -2121,6 +2134,26 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
         });
       }, (body, representation) => finishAudit(Buffer.from(body.toString('utf8').replace(/([?]ticket=)[\w.-]+/g, '[redacted]')), representation), 'CHECKOUT_QR_MAPPING_INVALID');
     }
+    if (paymentService && config.payment?.checkout?.mode === 'vmq' && req.method === 'GET' &&
+        /^(?:application\/json|application\/[^;]+\+json)\b/i.test(responseContentType)) {
+      try {
+        const paidRows = paymentService.listIntents(config.id, 500).filter(row =>
+          ['settled', 'fulfilled'].includes(String(row.status || '')) && String(row.order_ref || ''));
+        if (paidRows.length) {
+          outHeaders['cache-control'] = 'no-store';
+          return bufferAndRewrite(proxyRes, res, outHeaders, raw => {
+            try {
+              const body = JSON.parse(raw);
+            const root = body && body.data && typeof body.data === 'object' ? body.data : body;
+            const ref = root && typeof root === 'object' ? String(root.out_trade_no || '') : '';
+            const paid = paidRows.find(row => row.order_ref === ref);
+            return paid ? rewriteSettledOriginOrder(raw, paid) : raw;
+            } catch { return raw; }
+          }, (body, representation) => finishAudit(body, representation));
+        }
+      } catch { /* status mapping is best effort */ }
+    }
+
     if (responseContentType.toLowerCase().includes("text/html")) {
       outHeaders["cache-control"] = "no-store";
       if (configuredBodyRules.length && parseCookieHeader(req.headers.cookie).ih_asset_rev !== ASSET_CACHE_REVISION) {
@@ -2640,7 +2673,7 @@ function main() {
         ? (parsed.pathname.slice(site.proxyPrefix.length) || "/") + parsed.search
         : parsed.pathname + parsed.search;
     return proxyRequest(site, req, res, upstreamPath, config.auditMaxBodyBytes, config.adminPath, captchaService,
-      body => createVmqCheckout(body, callbackService, { requireTemplate: false, paymentService, timeoutMs: 4000 }));
+      body => createVmqCheckout(body, callbackService, { requireTemplate: false, paymentService, timeoutMs: 4000 }), paymentService);
   });
 
   const server = app.listen(config.port, config.bindHost, () => {
