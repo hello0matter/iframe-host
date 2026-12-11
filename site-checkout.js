@@ -170,9 +170,9 @@ function rewriteCheckout(rawText, render, config, siteId, secret, options = {}) 
 function checkoutParams(rawText, config) {
   const raw = JSON.parse(rawText);
   const payId = String(resolveJsonTargets(raw, config.order)[0]?.value ?? '');
-  const amount = config.amount ? resolveJsonTargets(raw, config.amount)[0]?.value : undefined;
-  const price = amount == null ? '' : String(amount);
-  const type = /wh?x|wechat|weixin/i.test(String(config.channel || '')) ? '1' : '2';
+  // Use the amount the customer actually pays at the origin (pay_amount).
+  const price = amountFor(raw, config) || fallbackAmount(raw);
+  const type = channelFor(raw, config);
   return { payId, price, type };
 }
 
