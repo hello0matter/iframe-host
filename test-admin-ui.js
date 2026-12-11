@@ -317,7 +317,7 @@ async function main() {
   new vm.Script(browserFrame);
   assert.ok(html.includes('src="/__ih/callback/admin.js"'));
   evaluate('loadApiProxyForm({})');
-  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectApiProxyForm())')), { enabled: false, path_prefixes: ['/v1'], first_byte_timeout_seconds: 120, idle_timeout_seconds: 120, apply_request_rules: false, rewrite_request_headers: false });
+  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectApiProxyForm())')), { enabled: false, path_prefixes: ['/v1'], first_byte_timeout_seconds: 120, idle_timeout_seconds: 120, apply_request_rules: false, apply_response_rules: false, ai_enabled: false, rewrite_request_headers: false, ai_plugin: { urls: [], roles: [], action: 'append', text: '', skip_if_contains: '' } });
   for (const bad of ['', 'v1', '//v1', '/v1//x', '/v1/../x', '/v1?key=1', '/v1/*']) {
     evaluate(`$('siteApiPaths').value=${JSON.stringify(bad)}`);
     assert.throws(() => evaluate('collectApiProxyForm()'), /API/);

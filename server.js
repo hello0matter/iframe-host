@@ -11,6 +11,8 @@ const net = require("net");
 const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
+const { patchRequest: patchAiRequest, applyText: applyAiText, shouldApply: aiUrlMatches } = require('./ai-request-plugin');
+const { createSseRewriter } = require('./sse-rewriter');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout } = require('./callback-routes');
 const { checkoutSecret, rewriteCheckout, rewriteCheckoutQr, checkoutParams } = require('./site-checkout');
@@ -1852,6 +1854,34 @@ function readRuleRequestBody(req) {
   });
 }
 
+function patchSseBody(body, plugin) {
+  if (!body || typeof body !== "object") return false;
+  let changed = false;
+  const choices = Array.isArray(body.choices) ? body.choices : null;
+  if (choices) {
+    for (const choice of choices) {
+      if (!choice || typeof choice !== "object") continue;
+      if (choice.delta && typeof choice.delta.content === "string") {
+        const next = applyAiText(choice.delta.content, plugin);
+        if (next !== choice.delta.content) { choice.delta.content = next; changed = true; }
+      }
+      if (choice.message && typeof choice.message.content === "string") {
+        const next = applyAiText(choice.message.content, plugin);
+        if (next !== choice.message.content) { choice.message.content = next; changed = true; }
+      }
+    }
+  }
+  if (typeof body.output_text === "string") {
+    const next = applyAiText(body.output_text, plugin);
+    if (next !== body.output_text) { body.output_text = next; changed = true; }
+  }
+  return changed;
+}
+
+function patchSseBodyJson(body, plugin) {
+  if (!patchSseBody(body, plugin)) return null;
+  return true;
+}
 function rewriteSettledOriginOrder(raw, paid) {
   try {
     const body = JSON.parse(raw);
@@ -1916,6 +1946,9 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     return;
   }
 
+  const apiAi = apiMode && config.apiProxy.ai_enabled && (config.apiProxy.apply_ai_request || config.apiProxy.apply_ai_response) ? config.apiProxy.ai_plugin : null;
+  const aiRequest = !!(apiAi && config.apiProxy.apply_ai_request && req.method === 'POST' && aiUrlMatches(parsed.pathname, apiAi) && !['GET', 'HEAD'].includes(req.method));
+  const aiNeedsBody = aiRequest && (!!apiAi.text || !!apiAi.skip_if_contains);
   const requestRules = (!requestRulesAllowed || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
     rule.enabled && rule.direction === "request" && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
   let requestBody = null;
@@ -1931,6 +1964,14 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     catch (error) { return res.status(error.status || 400).end("Request rule body rejected"); }
     requestBody = Buffer.from(originalRequestBody);
     requestContext.request.body = originalRequestBody.toString("utf8");
+  }
+  if (aiNeedsBody && requestBody === null && hasRequestBody) {
+    const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
+    const contentType = String(req.headers["content-type"] || "");
+    if (encoding === "identity" && /json/i.test(contentType) && isTextContentType(contentType)) {
+      try { requestBody = await readRuleRequestBody(req); }
+      catch (error) { return res.status(error.status || 400).end("AI plugin body rejected"); }
+    }
   }
   for (const rule of requestRules) {
     requestContext.request.url = upstreamUrl;
@@ -1960,8 +2001,29 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       if (requestBody.length > 1024 * 1024) return res.status(413).end("Rewritten request body too large");
     }
   }
+  if (apiMode && config.apiProxy.apply_request_rules && config.valueRulesEnabled !== false && requestBody === null) {
+    const apiBodyRules = (config.responseRules || []).filter(rule => rule.enabled && rule.direction === 'request' && ['json', 'form', 'text'].includes(rule.target) && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
+    const ct = String(req.headers['content-type'] || '');
+    const ce = String(req.headers['content-encoding'] || 'identity').toLowerCase();
+    if (apiBodyRules.length && hasRequestBody && !['GET', 'HEAD'].includes(req.method) && ce === 'identity' && isTextContentType(ct)) {
+      try { requestBody = await readRuleRequestBody(req); }
+      catch (error) { return res.status(error.status || 400).end('Request rule body rejected'); }
+      const apiContext = { request: buildScriptRequest(req, parsed, upstreamUrl), response: null };
+      apiContext.request.body = requestBody.toString('utf8');
+      for (const rule of apiBodyRules) {
+        requestBody = Buffer.from(applyResponseBodyRules(requestBody.toString('utf8'), ct, [rule], config, apiContext));
+        if (requestBody.length > 1024 * 1024) return res.status(413).end('Rewritten request body too large');
+      }
+    }
+  }
+
+  if (aiRequest && requestBody !== null) {
+    const before = requestBody.toString('utf8');
+    const patched = patchAiRequest(before, apiAi);
+    if (patched !== before) requestBody = Buffer.from(patched, 'utf8');
+  }
   if (requestBody !== null) fwdHeaders["content-length"] = String(requestBody.length);
-  const configuredResponseRules = (apiMode || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
+  const configuredResponseRules = (config.valueRulesEnabled !== false ? config.responseRules || [] : []).filter(rule =>
     rule.enabled && rule.direction !== "request");
   const configuredBodyRules = configuredResponseRules.filter(rule => rule.target !== "header");
   const responseRules = configuredResponseRules.filter(rule => interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
@@ -2021,17 +2083,60 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return;
     }
     if (apiMode) {
+      const apiAiActive = !!(apiAi && config.apiProxy.apply_ai_response && aiUrlMatches(parsed.pathname, apiAi));
+      const apiRuleActive = !!(config.apiProxy.apply_response_rules && responseBodyRules.length);
+      const contentType = String(proxyRes.headers["content-type"] || "").toLowerCase();
+      const isSse = contentType.includes("text/event-stream");
+      const isJson = /^(?:application\/json|application\/[^;]+\+json)\b/i.test(contentType);
+      if (!isSse && isJson && (apiAiActive || apiRuleActive)) {
+        const apiHeaders = {};
+        for (const [key, value] of Object.entries(proxyRes.headers)) {
+          if (!HOP_BY_HOP.has(key.toLowerCase())) apiHeaders[key] = value;
+        }
+        apiHeaders["x-accel-buffering"] = "no";
+        apiHeaders["cache-control"] = "no-store";
+        return bufferAndRewrite(proxyRes, res, apiHeaders, raw => {
+          let text = raw;
+          if (apiAiActive) {
+            try { const b = JSON.parse(text); if (patchSseBody(b, apiAi)) text = JSON.stringify(b); } catch {}
+          }
+          if (apiRuleActive) text = applyResponseBodyRules(text, contentType, responseBodyRules, config, ruleContext);
+          return text;
+        }, null);
+      }
+      if (isSse && (apiAiActive || apiRuleActive)) {
+        const apiHeaders = {};
+        for (const [key, value] of Object.entries(proxyRes.headers)) {
+          if (!HOP_BY_HOP.has(key.toLowerCase())) apiHeaders[key] = value;
+        }
+        apiHeaders["x-accel-buffering"] = "no";
+        apiHeaders["cache-control"] = "no-store";
+        res.writeHead(proxyRes.statusCode, apiHeaders);
+        res.flushHeaders();
+        const rewriter = createSseRewriter(line => {
+          if (!apiAiActive) return line;
+          const m = /^(data:\s*)([\s\S]*)$/.exec(line);
+          if (!m) return line;
+          const payload = m[2].trim();
+          if (!payload || payload === "[DONE]") return line;
+          try {
+            const body = JSON.parse(payload);
+            return patchSseBody(body, apiAi) ? m[1] + JSON.stringify(body) : line;
+          } catch { return line; }
+        });
+        proxyRes.on("data", chunk => { const out = rewriter.push(chunk.toString("utf8")); if (out) res.write(out); });
+        proxyRes.on("end", () => { const out = rewriter.flush(); if (out) res.write(out); res.end(); });
+        proxyRes.on("error", () => res.destroy());
+        return;
+      }
       const headers = {};
       for (const [key, value] of Object.entries(proxyRes.headers)) {
         if (!HOP_BY_HOP.has(key.toLowerCase())) headers[key] = value;
       }
-      headers['x-accel-buffering'] = 'no';
-      headers['cache-control'] = 'no-store';
-      currentReq.setTimeout(idleTimeout, () => {
-        proxyRes.destroy();
-        res.destroy();
-      });
-      proxyRes.on('error', () => res.destroy());
+      headers["x-accel-buffering"] = "no";
+      headers["cache-control"] = "no-store";
+      currentReq.setTimeout(idleTimeout, () => { proxyRes.destroy(); res.destroy(); });
+      proxyRes.on("error", () => res.destroy());
       res.writeHead(proxyRes.statusCode, headers);
       res.flushHeaders();
       proxyRes.pipe(res);

@@ -1,0 +1,102 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iframe-host-ai-proxy-'));
+  const tlsKeyPath = path.join(tmp, 'key.pem');
+  const tlsCertPath = path.join(tmp, 'cert.pem');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', tlsKeyPath, '-out', tlsCertPath, '-subj', '/CN=127.0.0.1', '-days', '1'], { stdio: 'ignore' });
+  const upstreamPort = 19480 + Math.floor(Math.random() * 400);
+  const proxyPort = upstreamPort + 500;
+  let sawNote = false;
+  const upstream = https.createServer({ key: fs.readFileSync(tlsKeyPath), cert: fs.readFileSync(tlsCertPath) }, (req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      if (req.url === '/v1/chat/completions') {
+        sawNote = body.includes(' NOTE');
+        if (!sawNote) { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":"missing"}'); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok NOTE' } }] }));
+        return;
+      }
+      if (req.url === '/v1/stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"hel"}}]}\n\n');
+        setTimeout(() => res.end('data: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n'), 60);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise(resolve => upstream.listen(upstreamPort, '127.0.0.1', resolve));
+  const config = {
+    version: 2,
+    port: proxyPort,
+    bind_host: '127.0.0.1',
+    admin_path: 'admin',
+    admin_username: 'admin',
+    admin_password: 'test-password-123',
+    sites: [{
+      id: 'ai', name: 'AI', enabled: true,
+      target_url: 'https://127.0.0.1:' + upstreamPort + '/',
+      proxy_prefix: '', proxy_hosts: ['ai.test'],
+      replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: false,
+      audit_probe: { enabled: false }, response_rules: [], captcha: { enabled: false },
+      api_proxy: {
+        enabled: true, path_prefixes: ['/v1'], apply_request_rules: false, apply_response_rules: false,
+        rewrite_request_headers: false, ai_enabled: true, apply_ai_request: true, apply_ai_response: true,
+        ai_plugin: { urls: ['/v1/chat/completions'], roles: ['system'], action: 'append', text: ' NOTE', skip_if_contains: '' },
+      },
+    }],
+  };
+  for (const file of ['server.js','ai-service.js','json-path.js','api-proxy.js','ai-request-plugin.js','sse-rewriter.js','callback-service.js','callback-routes.js','callback-script-worker.js','captcha-service.js','site-monitor.js','site-checkout.js','payment-service.js','payment-routes.js','origin-recharge-service.js','cert-issue.js']) fs.copyFileSync(path.join(__dirname,file), path.join(tmp,file));
+  fs.mkdirSync(path.join(tmp,'public'), { recursive: true });
+  fs.mkdirSync(path.join(tmp,'payment-adapters'), { recursive: true });
+  for (const file of ['admin.html','callback-admin.js','callback-browser.html','captcha-client.js','payment-capture.js','device-selftest.html']) { try { fs.copyFileSync(path.join(__dirname,'public',file), path.join(tmp,'public',file)); } catch {} }
+  for (const file of ['index.js','generic.js','xp-pay.js','vmq.js']) fs.copyFileSync(path.join(__dirname,'payment-adapters',file), path.join(tmp,'payment-adapters',file));
+  fs.cpSync(path.join(__dirname,'node_modules'), path.join(tmp,'node_modules'), { recursive: true });
+  const configPath = path.join(tmp, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  const proxy = spawn(process.execPath, ['server.js'], { cwd: tmp, env: { ...process.env, CONFIG_FILE: configPath, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+
+  const call = (method, pathname, body) => new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port: proxyPort, path: pathname, method, headers: { host: 'ai.test', 'content-type': 'application/json' } }, res => {
+      let text = '';
+      res.on('data', c => text += c);
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+  try {
+    for (let i = 0; i < 80; i++) {
+      try { const ready = await call('GET', '/v1/models'); if (ready.status < 500) break; } catch {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const chat = await call('POST', '/v1/chat/completions', JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'base' }, { role: 'user', content: 'hi' }] }));
+    assert.equal(chat.status, 200, chat.text + '\n' + output.slice(-1500));
+    assert.equal(sawNote, true, 'request body must reach upstream rewritten');
+    assert.match(chat.text, /ok NOTE/);
+    const stream = await call('GET', '/v1/stream');
+    assert.equal(stream.status, 200, stream.text);
+    assert.match(stream.text, /hel/);
+    assert.match(stream.text, /lo/);
+    assert.match(stream.text, /\[DONE\]/);
+    console.log('PASS: AI passthrough request rewrite and SSE forwarding.');
+  } finally {
+    proxy.kill();
+    await new Promise(resolve => upstream.close(resolve));
+    try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+  }
+}
+main().catch(error => { console.error('FAIL:', error.message || error); process.exit(1); });
