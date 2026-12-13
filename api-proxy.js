@@ -18,8 +18,9 @@ function normalizeApiProxy(raw) {
     first_byte_timeout_seconds: seconds('first_byte_timeout_seconds'),
     idle_timeout_seconds: seconds('idle_timeout_seconds'),
     apply_request_rules: source.apply_request_rules === true,
-    apply_ai_request: source.apply_ai_request === true,
-    apply_ai_response: source.apply_ai_response === true,
+    // Enabling ai_enabled alone must work. These two are advanced opt-outs.
+    apply_ai_request: source.apply_ai_request !== false,
+    apply_ai_response: source.apply_ai_response !== false,
     apply_response_rules: source.apply_response_rules === true,
     rewrite_request_headers: source.rewrite_request_headers === true,
     ai_enabled: source.ai_enabled === true,

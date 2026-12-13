@@ -26,7 +26,9 @@ function patchContent(content, plugin){
   });
 }
 function shouldApply(path, plugin){
-  if(!plugin || !plugin.urls.length) return false;
+  // Empty URL list means: apply to every matching pass-through POST JSON request.
+  if(!plugin) return false;
+  if(!plugin.urls.length) return true;
   return plugin.urls.some(p => path === p || path.startsWith(p + "?"));
 }
 function patchRequest(bodyText, plugin){
