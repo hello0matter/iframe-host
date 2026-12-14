@@ -11,7 +11,7 @@ const net = require("net");
 const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
-const { patchRequest: patchAiRequest, applyText: applyAiText, applyResponseText: applyAiResponseText, shouldApply: aiUrlMatches } = require('./ai-request-plugin');
+const { patchRequest: patchAiRequest, applyText: applyAiText, applyResponseText: applyAiResponseText, shouldApply: aiUrlMatches, looksLikeAiRequest } = require('./ai-request-plugin');
 const { createSseRewriter } = require('./sse-rewriter');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout } = require('./callback-routes');
@@ -1947,9 +1947,14 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   }
 
   const apiAi = apiMode && config.apiProxy.ai_enabled && (config.apiProxy.apply_ai_request || config.apiProxy.apply_ai_response) ? config.apiProxy.ai_plugin : null;
-  const aiRequest = !!(apiAi && config.apiProxy.apply_ai_request && req.method === 'POST' && aiUrlMatches(parsed.pathname, apiAi) && !['GET', 'HEAD'].includes(req.method));
+  // Read the body when either side may rewrite. Auto mode needs the body to
+  // detect AI traffic even if only response rewriting is enabled.
+  const aiRequest = !!(apiAi && (config.apiProxy.apply_ai_request || (config.apiProxy.apply_ai_response && apiAi.match === 'auto')) &&
+    req.method === 'POST' && aiUrlMatches(parsed.pathname, apiAi) && !['GET', 'HEAD'].includes(req.method));
   const apiRuleBodyLimit = Math.max(1024 * 1024, Math.min(Number(process.env.IH_API_RULE_BODY_MAX_BYTES) || 32 * 1024 * 1024, 128 * 1024 * 1024));
-  const aiNeedsBody = aiRequest && (!!apiAi.text || !!apiAi.skip_if_contains);
+  // Auto mode needs the body to decide whether this is AI traffic, even when
+  // only the response side is enabled.
+  const aiNeedsBody = aiRequest && (apiAi.match === 'auto' || !!apiAi.text || !!apiAi.skip_if_contains);
   const requestRules = (!requestRulesAllowed || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
     rule.enabled && rule.direction === "request" && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
   let requestBody = null;
@@ -2018,10 +2023,14 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     }
   }
 
+  let requestAiDetected = false;
   if (aiRequest && requestBody !== null) {
     const before = requestBody.toString('utf8');
-    const patched = patchAiRequest(before, apiAi);
-    if (patched !== before) requestBody = Buffer.from(patched, 'utf8');
+    requestAiDetected = apiAi.match === 'auto' ? looksLikeAiRequest(before) : true;
+    if (config.apiProxy.apply_ai_request) {
+      const patched = patchAiRequest(before, apiAi);
+      if (patched !== before) requestBody = Buffer.from(patched, 'utf8');
+    }
   }
   if (requestBody !== null) fwdHeaders["content-length"] = String(requestBody.length);
   const configuredResponseRules = (config.valueRulesEnabled !== false ? config.responseRules || [] : []).filter(rule =>
@@ -2084,7 +2093,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return;
     }
     if (apiMode) {
-      const apiAiActive = !!(apiAi && config.apiProxy.apply_ai_response && aiUrlMatches(parsed.pathname, apiAi));
+      const apiAiActive = !!(apiAi && config.apiProxy.apply_ai_response && aiUrlMatches(parsed.pathname, apiAi) && (apiAi.match !== 'auto' || requestAiDetected));
       const apiRuleActive = !!(config.apiProxy.apply_response_rules && responseBodyRules.length);
       const contentType = String(proxyRes.headers["content-type"] || "").toLowerCase();
       const isSse = contentType.includes("text/event-stream");

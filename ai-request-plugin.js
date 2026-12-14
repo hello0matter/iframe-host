@@ -2,6 +2,26 @@
 // Rewrite only explicit instruction locations in AI request bodies. Unrelated
 // JSON and protocol fields are left untouched so tool calls and ids survive.
 function isObject(v){return v && typeof v === "object" && !Array.isArray(v);}
+// Auto mode only edits bodies that structurally look like an AI protocol.
+// This keeps ordinary website JSON APIs untouched when the passthrough path
+// covers the whole site (/) and no explicit AI URL list is configured.
+function looksLikeAiRequest(bodyText){
+  if(typeof bodyText !== "string" || !bodyText) return false;
+  let body; try { body = JSON.parse(bodyText); } catch { return false; }
+  if(!isObject(body)) return false;
+  const hasRole = items => Array.isArray(items) && items.some(item => isObject(item) && typeof item.role === "string");
+  const messages = body.messages;
+  if(hasRole(messages) || (Array.isArray(messages) && typeof body.model === "string")) return true;
+  const input = body.input;
+  if(hasRole(input) || (Array.isArray(input) && (typeof body.instructions === "string" || typeof body.model === "string"))) return true;
+  // Responses-style input can be a plain string. A model field plus input
+  // still distinguishes it from a generic API payload without protocol paths.
+  if(typeof input === "string" && typeof body.model === "string") return true;
+  if(Array.isArray(body.contents) && (typeof body.model === "string" || body.contents.some(item => isObject(item) && Array.isArray(item.parts)))) return true;
+  if(isObject(body.systemInstruction)) return true;
+  if(typeof body.prompt === "string" && typeof body.model === "string") return true;
+  return false;
+}
 function textOf(content){
   if(typeof content === "string") return content;
   if(!Array.isArray(content)) return "";
@@ -26,13 +46,15 @@ function patchContent(content, plugin){
   });
 }
 function shouldApply(path, plugin){
-  // Empty URL list means: apply to every matching pass-through POST JSON request.
   if(!plugin) return false;
-  if(!plugin.urls.length) return true;
+  if(plugin.match === "all") return true;
+  // Auto mode decides from the request body after it is read.
+  if(plugin.match === "auto") return true;
   return plugin.urls.some(p => path === p || path.startsWith(p + "/") || path.startsWith(p + "?"));
 }
 function patchRequest(bodyText, plugin){
   if(typeof bodyText !== "string" || !bodyText) return bodyText;
+  if(plugin && plugin.match === "auto" && !looksLikeAiRequest(bodyText)) return bodyText;
   let body; try { body = JSON.parse(bodyText); } catch { return bodyText; }
   if(!isObject(body)) return bodyText;
   const before = JSON.stringify(body);
@@ -55,4 +77,4 @@ function applyResponseText(current, plugin){
   if(plugin.skip_if_contains && value.includes(plugin.skip_if_contains)) return current;
   return plugin.text;
 }
-module.exports = { applyText, applyResponseText, patchRequest, shouldApply, textOf };
+module.exports = { applyText, applyResponseText, patchRequest, shouldApply, textOf, looksLikeAiRequest };

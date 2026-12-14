@@ -32,6 +32,13 @@ async function main() {
         setTimeout(() => res.end('data: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n'), 60);
         return;
       }
+      if (req.url === '/plain/order') {
+        // Auto mode must not touch ordinary JSON APIs.
+        if (body.includes(' NOTE')) { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":"rewritten"}'); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"orderId":"x"}');
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end('{"ok":true}');
     });
@@ -53,7 +60,7 @@ async function main() {
       api_proxy: {
         enabled: true, path_prefixes: ['/v1'], apply_request_rules: false, apply_response_rules: false,
         rewrite_request_headers: false, ai_enabled: true, apply_ai_request: true, apply_ai_response: true,
-        ai_plugin: { urls: ['/v1/chat/completions'], roles: ['system'], action: 'append', text: ' NOTE', skip_if_contains: '' },
+        ai_plugin: { match: 'auto', urls: [], roles: ['system'], action: 'append', text: ' NOTE', skip_if_contains: '' },
       },
     }],
   };
@@ -92,6 +99,10 @@ async function main() {
     assert.match(stream.text, /hel/);
     assert.match(stream.text, /lo/);
     assert.match(stream.text, /\[DONE\]/);
+    const plain = await call('POST', '/plain/order', JSON.stringify({ orderId: 'x', amount: 1 }));
+    assert.equal(plain.status, 200, plain.text);
+    const autoPath = await call('POST', '/v1/responses', JSON.stringify({ model: 'm', instructions: 'base', input: [{ role: 'developer', content: [{ type: 'input_text', text: 'x' }] }] }));
+    assert.equal(autoPath.status, 200, autoPath.text + '\n' + output.slice(-1500));
     console.log('PASS: AI passthrough request rewrite and SSE forwarding.');
   } finally {
     proxy.kill();

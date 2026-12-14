@@ -317,7 +317,7 @@ async function main() {
   new vm.Script(browserFrame);
   assert.ok(html.includes('src="/__ih/callback/admin.js"'));
   evaluate('loadApiProxyForm({})');
-  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectApiProxyForm())')), { enabled: false, path_prefixes: ['/v1'], first_byte_timeout_seconds: 120, idle_timeout_seconds: 120, apply_request_rules: false, apply_response_rules: false, apply_ai_request: true, apply_ai_response: true, ai_enabled: false, rewrite_request_headers: false, ai_plugin: { urls: [], roles: ['system', 'developer'], action: 'append', text: '', skip_if_contains: '' } });
+  assert.deepEqual(JSON.parse(evaluate('JSON.stringify(collectApiProxyForm())')), { enabled: false, path_prefixes: ['/v1'], first_byte_timeout_seconds: 120, idle_timeout_seconds: 120, apply_request_rules: false, apply_response_rules: false, apply_ai_request: true, apply_ai_response: true, ai_enabled: false, rewrite_request_headers: false, ai_plugin: { match: 'auto', urls: [], roles: ['system', 'developer'], action: 'append', text: '', skip_if_contains: '' } });
   for (const bad of ['', 'v1', '//v1', '/v1//x', '/v1/../x', '/v1?key=1', '/v1/*']) {
     evaluate(`$('siteApiPaths').value=${JSON.stringify(bad)}`);
     assert.throws(() => evaluate('collectApiProxyForm()'), /API/);
@@ -332,7 +332,7 @@ async function main() {
     assert.throws(() => evaluate('collectApiProxyForm()'), /API/);
   }
   evaluate('loadApiProxyForm({})');
-  for (const id of ['siteApiEnabled', 'siteApiPaths', 'siteApiFirstTimeout', 'siteApiIdleTimeout', 'siteApiRules', 'siteApiRewriteHeaders']) assert.ok(html.includes('id="' + id + '"'));
+  for (const id of ['siteApiEnabled', 'siteApiPaths', 'siteApiFirstTimeout', 'siteApiIdleTimeout', 'siteApiRules', 'siteApiRewriteHeaders', 'siteApiAiMatch']) assert.ok(html.includes('id="' + id + '"'));
   evaluate(`loadPaymentForm({
     enabled: true,
     adapter: 'xp_pay',

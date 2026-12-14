@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
-const { patchRequest, shouldApply, applyResponseText } = require('./ai-request-plugin');
+const { patchRequest, shouldApply, applyResponseText, looksLikeAiRequest } = require('./ai-request-plugin');
 const { createSseRewriter } = require('./sse-rewriter');
 
 const plugin = { urls: ['/v1/chat/completions', '/v1/responses'], roles: ['system', 'developer'], action: 'append', text: ' EXTRA', skip_if_contains: 'SKIP' };
@@ -49,10 +49,24 @@ assert.equal(normalizeApiProxy().ai_enabled, false);
 const onlyMaster = normalizeApiProxy({ enabled: true, ai_enabled: true });
 assert.equal(onlyMaster.apply_ai_request, true, 'master switch alone must enable request rewrite');
 assert.equal(onlyMaster.apply_ai_response, true, 'master switch alone must enable response rewrite');
-assert.equal(shouldApply('/v1/chat/completions', { urls: [] }), true, 'empty URL list means all pass-through URLs');
+assert.equal(shouldApply('/v1/chat/completions', { match: 'auto', urls: [] }), true, 'auto mode defers the decision to the request body');
 const optedOut = normalizeApiProxy({ enabled: true, ai_enabled: true, apply_ai_response: false });
 assert.equal(optedOut.apply_ai_request, true);
 assert.equal(optedOut.apply_ai_response, false);
 assert.equal(applyResponseText('hello', { text: ' NOTE', response_mode: 'off' }), 'hello');
 assert.equal(applyResponseText('hello', { text: ' REDACTED', response_mode: 'replace' }), ' REDACTED');
+
+const auto = { match: 'auto', urls: [], roles: ['system'], action: 'append', text: ' AUTO', skip_if_contains: '' };
+assert.equal(looksLikeAiRequest(JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })), true);
+assert.equal(looksLikeAiRequest(JSON.stringify({ model: 'm', input: 'hello' })), true);
+assert.equal(looksLikeAiRequest(JSON.stringify({ model: 'm', systemInstruction: { parts: [] }, contents: [{ parts: [] }] })), true);
+assert.equal(looksLikeAiRequest(JSON.stringify({ orderId: 'x', amount: 1 })), false);
+assert.equal(looksLikeAiRequest(JSON.stringify({ model: 'm', contents: [{ parts: [] }] })), true);
+assert.equal(looksLikeAiRequest('not-json'), false);
+const aiBody = JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'base' }] });
+assert.equal(patchRequest(aiBody, auto), JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'base AUTO' }] }));
+const genericBody = JSON.stringify({ orderId: 'x', amount: 1 });
+assert.equal(patchRequest(genericBody, auto), genericBody, 'auto mode must not touch ordinary JSON APIs');
+const all = { ...auto, match: 'all' };
+assert.equal(patchRequest(JSON.stringify({ notes: [] }), all), JSON.stringify({ notes: [] }), 'non-AI shape stays unchanged even in all mode');
 console.log('PASS: AI request plugin, SSE incremental rewrite and passthrough toggles.');

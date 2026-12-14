@@ -35,12 +35,17 @@ function normalizeAiPlugin(raw) {
   if (roles.some(role => !['system', 'developer', 'user'].includes(role))) throw new Error('api_proxy: invalid AI roles');
   const urls = Array.isArray(source.urls) ? source.urls : [];
   if (urls.length > 32 || urls.some(u => typeof u !== 'string' || !u.startsWith('/') || u.length > 512)) throw new Error('api_proxy: invalid AI urls');
+  // Existing URL lists keep the old "only these paths" behaviour. With no list,
+  // auto-detection avoids requiring every AI endpoint to live under /v1.
+  const match = source.match === undefined ? (urls.length ? 'paths' : 'auto') : source.match;
+  if (!['auto', 'paths', 'all'].includes(match)) throw new Error('api_proxy: invalid AI match mode');
   const action = ['append', 'prepend', 'replace'].includes(source.action) ? source.action : 'append';
   const text = typeof source.text === 'string' ? source.text : '';
   if (Buffer.byteLength(text) > 8192) throw new Error('api_proxy: AI text too large');
   const skipIfContains = typeof source.skip_if_contains === 'string' ? source.skip_if_contains : '';
   const responseMode = ['off', 'replace'].includes(source.response_mode) ? source.response_mode : 'off';
   return {
+    match,
     urls: [...new Set(urls.map(u => u.replace(/\/$/, '') || '/'))],
     roles: [...new Set(roles)],
     action,
