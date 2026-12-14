@@ -6,7 +6,8 @@ const { createSseRewriter } = require('./sse-rewriter');
 const plugin = { urls: ['/v1/chat/completions', '/v1/responses'], roles: ['system', 'developer'], action: 'append', text: ' EXTRA', skip_if_contains: 'SKIP' };
 assert.equal(shouldApply('/v1/chat/completions', plugin), true);
 assert.equal(shouldApply('/v1/responses', plugin), true);
-assert.equal(shouldApply('/v1/chat/completions/extra', plugin), false);
+assert.equal(shouldApply('/v1/chat/completions/extra', plugin), true, 'subpaths of a configured prefix must match');
+assert.equal(shouldApply('/v10/chat', plugin), false, 'prefix must respect path boundary');
 
 const chat = JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'hello' }, { role: 'user', content: 'hi' }, { role: 'developer', content: [{ type: 'text', text: 'dev' }] }] });
 const patchedChat = JSON.parse(patchRequest(chat, plugin));

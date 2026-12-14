@@ -29,7 +29,7 @@ function shouldApply(path, plugin){
   // Empty URL list means: apply to every matching pass-through POST JSON request.
   if(!plugin) return false;
   if(!plugin.urls.length) return true;
-  return plugin.urls.some(p => path === p || path.startsWith(p + "?"));
+  return plugin.urls.some(p => path === p || path.startsWith(p + "/") || path.startsWith(p + "?"));
 }
 function patchRequest(bodyText, plugin){
   if(typeof bodyText !== "string" || !bodyText) return bodyText;
