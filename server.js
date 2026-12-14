@@ -1824,7 +1824,7 @@ function serveFallback(site, req, res, parsed) {
 
 // ── Proxy handler ─────────────────────────────────────────────────────────────
 
-function readRuleRequestBody(req) {
+function readRuleRequestBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -1841,7 +1841,7 @@ function readRuleRequestBody(req) {
     };
     const onData = chunk => {
       size += chunk.length;
-      if (size > 1024 * 1024) return finish(413);
+      if (size > maxBytes) return finish(413);
       chunks.push(chunk);
     };
     const onEnd = () => finish(0);
@@ -1948,6 +1948,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
 
   const apiAi = apiMode && config.apiProxy.ai_enabled && (config.apiProxy.apply_ai_request || config.apiProxy.apply_ai_response) ? config.apiProxy.ai_plugin : null;
   const aiRequest = !!(apiAi && config.apiProxy.apply_ai_request && req.method === 'POST' && aiUrlMatches(parsed.pathname, apiAi) && !['GET', 'HEAD'].includes(req.method));
+  const apiRuleBodyLimit = Math.max(1024 * 1024, Math.min(Number(process.env.IH_API_RULE_BODY_MAX_BYTES) || 32 * 1024 * 1024, 128 * 1024 * 1024));
   const aiNeedsBody = aiRequest && (!!apiAi.text || !!apiAi.skip_if_contains);
   const requestRules = (!requestRulesAllowed || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
     rule.enabled && rule.direction === "request" && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
@@ -1969,7 +1970,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
     const contentType = String(req.headers["content-type"] || "");
     if (encoding === "identity" && /json/i.test(contentType) && isTextContentType(contentType)) {
-      try { requestBody = await readRuleRequestBody(req); }
+      try { requestBody = await readRuleRequestBody(req, apiRuleBodyLimit); }
       catch (error) { return res.status(error.status || 400).end("AI plugin body rejected"); }
     }
   }
@@ -2006,13 +2007,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     const ct = String(req.headers['content-type'] || '');
     const ce = String(req.headers['content-encoding'] || 'identity').toLowerCase();
     if (apiBodyRules.length && hasRequestBody && !['GET', 'HEAD'].includes(req.method) && ce === 'identity' && isTextContentType(ct)) {
-      try { requestBody = await readRuleRequestBody(req); }
+      try { requestBody = await readRuleRequestBody(req, apiRuleBodyLimit); }
       catch (error) { return res.status(error.status || 400).end('Request rule body rejected'); }
       const apiContext = { request: buildScriptRequest(req, parsed, upstreamUrl), response: null };
       apiContext.request.body = requestBody.toString('utf8');
       for (const rule of apiBodyRules) {
         requestBody = Buffer.from(applyResponseBodyRules(requestBody.toString('utf8'), ct, [rule], config, apiContext));
-        if (requestBody.length > 1024 * 1024) return res.status(413).end('Rewritten request body too large');
+        if (requestBody.length > apiRuleBodyLimit) return res.status(413).end('Rewritten request body too large');
       }
     }
   }
