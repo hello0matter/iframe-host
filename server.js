@@ -11,7 +11,7 @@ const net = require("net");
 const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
-const { patchRequest: patchAiRequest, applyText: applyAiText, applyResponseText: applyAiResponseText, shouldApply: aiUrlMatches, looksLikeAiRequest } = require('./ai-request-plugin');
+const { patchRequest: patchAiRequest, applyText: applyAiText, applyResponseText: applyAiResponseText, shouldApply: aiUrlMatches, looksLikeAiRequest, aiProtocolOf } = require('./ai-request-plugin');
 const { createSseRewriter } = require('./sse-rewriter');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout } = require('./callback-routes');
@@ -1001,6 +1001,7 @@ function normalizeConfig(raw) {
     port: parseInt(process.env.PORT || port, 10),
     sites,
     auditMaxBodyBytes: Math.max(1024, Math.min(Number(source.audit_max_body_bytes) || 1024 * 1024, 10 * 1024 * 1024)),
+    auditTypes: parseAuditTypes(source.audit_types),
     ai: normalizeAiConfig(source.ai),
   };
 }
@@ -1032,7 +1033,7 @@ function serializeConfig(c) {
   return {
     version: 2, port: c.port, bind_host: c.bindHost, admin_path: c.adminPath,
     admin_username: c.adminUsername, admin_password: c.adminPassword,
-    audit_max_body_bytes: c.auditMaxBodyBytes,
+    audit_max_body_bytes: c.auditMaxBodyBytes, audit_types: c.auditTypes,
     ai: serializeAiConfig(c.ai),
     sites: c.sites.map(serializeSite),
   };
@@ -1079,7 +1080,7 @@ function toPublicSite(site) {
 function toPublicConfig(c) {
   return {
     version: c.version, admin_path: c.adminPath, admin_username: c.adminUsername,
-    audit_max_body_bytes: c.auditMaxBodyBytes, sites: c.sites.map(toPublicSite),
+    audit_max_body_bytes: c.auditMaxBodyBytes, audit_types: c.auditTypes, sites: c.sites.map(toPublicSite),
   };
 }
 
@@ -1538,7 +1539,29 @@ function safeAuditHeaders(headers) {
 }
 
 
+const AUDIT_TYPES = ["document", "xhr", "js", "css", "image", "font", "media", "other", "ai-responses", "ai-chat"];
 const AUDIT_STATIC_TYPES = new Set(["js", "css", "image", "font", "media", "other"]);
+// A missing list means "record everything" so existing deployments keep their
+// previous behaviour. An explicit empty list would silently disable audit.
+function aiApiProtocolHint(pathname) {
+  // Path names are intentionally parsed loosely: `/v1/responses`, `/responses`,
+  // and `/api/responses` all belong to the Responses API.
+  if (/responses(?:$|[/?])/i.test(String(pathname || ''))) return 'responses';
+  return null;
+}
+function parseAuditTypes(raw) {
+  if (raw === undefined) return [...AUDIT_TYPES];
+  if (!Array.isArray(raw)) throw new Error("audit_types: expected an array");
+  const picked = raw.filter(type => typeof type === "string" && AUDIT_TYPES.includes(type));
+  if (picked.length !== raw.length) throw new Error("audit_types: unknown type");
+  if (!picked.length) throw new Error("audit_types: at least one type is required");
+  return [...new Set(picked)];
+}
+function auditTypeAllowed(record) {
+  const allowed = record && record.audit_types;
+  if (!Array.isArray(allowed) || !allowed.length) return true;
+  return allowed.includes(auditType(record));
+}
 function auditHeader(headers, name) {
   if (!headers || typeof headers !== "object") return "";
   const key = Object.keys(headers).find(candidate => candidate.toLowerCase() === name);
@@ -1547,6 +1570,11 @@ function auditHeader(headers, name) {
 function auditType(row) {
   const request = row && row.request && typeof row.request === "object" ? row.request : {};
   const response = row && row.response && typeof row.response === "object" ? row.response : {};
+  // AI traffic is classified by protocol, not by generic JSON, so the audit
+  // filter can separate Responses API from Chat Completions.
+  const aiProtocol = String(row && row.ai_protocol || "");
+  if (aiProtocol === "responses") return "ai-responses";
+  if (aiProtocol === "chat") return "ai-chat";
   const contentType = String(response.content_type || auditHeader(response.headers, "content-type") || "").toLowerCase();
   const accept = auditHeader(request.headers, "accept").toLowerCase();
   const destination = auditHeader(request.headers, "sec-fetch-dest").toLowerCase();
@@ -1622,6 +1650,8 @@ async function pruneSite(siteId) {
   function write(siteId, record) {
     const previous = writeQueues.get(siteId) || Promise.resolve();
     const pending = previous.catch(() => {}).then(async () => {
+      // Filter before touching disk so ignored traffic never costs IO.
+      if (!auditTypeAllowed(record)) return;
       await fs.promises.mkdir(siteDir(siteId), { recursive: true, mode: 0o700 });
       const file = recordFile(siteId, record.id);
       const tmp = `${file}.${process.pid}.tmp`;
@@ -1895,7 +1925,7 @@ function rewriteSettledOriginOrder(raw, paid) {
   } catch { return raw; }
 }
 
-async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService, vmqCheckout = null, paymentService = null) {
+async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adminPath, captchaService, vmqCheckout = null, paymentService = null, auditTypes = null) {
   const config = site;
   let parsed;
   try { parsed = new URL(upstreamPath, "http://proxy.local"); }
@@ -1977,6 +2007,9 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     if (encoding === "identity" && /json/i.test(contentType) && isTextContentType(contentType)) {
       try { requestBody = await readRuleRequestBody(req, apiRuleBodyLimit); }
       catch (error) { return res.status(error.status || 400).end("AI plugin body rejected"); }
+      // Keep the untouched body for the audit record; requestBody may be
+      // rewritten below by AI or value rules.
+      if (originalRequestBody === null) originalRequestBody = Buffer.from(requestBody);
     }
   }
   for (const rule of requestRules) {
@@ -2041,7 +2074,13 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   const responseBodyRules = responseRules.filter(rule => rule.target !== "header");
   const scriptContext = responseRules.length ? { request: buildScriptRequest(req, parsed, upstreamUrl), response: null } : null;
 
-  const requestCapture = !apiMode && config.auditProbe.enabled ? createBodyCapture(req.headers["content-type"], auditMaxBodyBytes) : null;
+  // Passthrough traffic is audited too when the site audit probe is on. The
+  // type filter is applied at write time, so ignored traffic never hits disk.
+  const requestCapture = config.auditProbe.enabled ? createBodyCapture(req.headers["content-type"], auditMaxBodyBytes) : null;
+  // Protocol may be known from the body (read above for rules/AI) or from the
+  // API path itself; leave it empty for ordinary traffic.
+  const auditAiProtocol = aiProtocolOf(originalRequestBody ? originalRequestBody.toString("utf8") : (requestBody ? requestBody.toString("utf8") : null)) ||
+    ((apiMode && aiRequest && apiAi && apiAi.match !== 'auto') ? (aiApiProtocolHint(parsed.pathname) || 'chat') : null);
   const startedAt = Date.now();
   const unavailableUntil = unavailableUpstreams.get(config.targetOrigin) || 0;
   if (!apiMode && unavailableUntil > startedAt && !isRetryableAssetPath(parsed.pathname)) {
@@ -2093,6 +2132,22 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       return;
     }
     if (apiMode) {
+      const writeApiAudit = (representation, body) => {
+        if (!requestCapture) return;
+        const responseCapture = createBodyCapture(proxyRes.headers["content-type"] || "", auditMaxBodyBytes);
+        if (body !== undefined && body !== null) responseCapture.write(body);
+        // finish() is one-shot; guard against a second call from a late timer.
+        if (requestCapture.done) return;
+        requestCapture.done = true;
+        const request = requestCapture.finish();
+        // A streamed body was already consumed by piping; keep only real bytes.
+        auditStore.write(config.id, {
+          id: crypto.randomUUID(), timestamp: Date.now(), site_id: config.id, duration_ms: Date.now() - startedAt,
+          ai_protocol: auditAiProtocol || "", audit_types: auditTypes || config.auditTypes,
+          request: { method: req.method, path: parsed.pathname, query: parsed.search, headers: safeAuditHeaders(req.headers), ...request },
+          response: { status: proxyRes.statusCode, headers: safeAuditHeaders(proxyRes.headers), representation, ...responseCapture.finish() },
+        });
+      };
       const apiAiActive = !!(apiAi && config.apiProxy.apply_ai_response && aiUrlMatches(parsed.pathname, apiAi) && (apiAi.match !== 'auto' || requestAiDetected));
       const apiRuleActive = !!(config.apiProxy.apply_response_rules && responseBodyRules.length);
       const contentType = String(proxyRes.headers["content-type"] || "").toLowerCase();
@@ -2112,7 +2167,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
           }
           if (apiRuleActive) text = applyResponseBodyRules(text, contentType, responseBodyRules, config, ruleContext);
           return text;
-        }, null);
+        }, (result, representation) => writeApiAudit(representation || "rewritten_client_body", result), "API_BODY_REWRITE_FAILED");
       }
       if (isSse && (apiAiActive || apiRuleActive)) {
         const apiHeaders = {};
@@ -2123,6 +2178,8 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
         apiHeaders["cache-control"] = "no-store";
         res.writeHead(proxyRes.statusCode, apiHeaders);
         res.flushHeaders();
+        const sseAuditChunks = requestCapture ? [] : null;
+        let sseAuditBytes = 0;
         const rewriter = createSseRewriter(line => {
           if (!apiAiActive) return line;
           const m = /^(data:\s*)([\s\S]*)$/.exec(line);
@@ -2134,8 +2191,14 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
             return patchSseBody(body, apiAi) ? m[1] + JSON.stringify(body) : line;
           } catch { return line; }
         });
-        proxyRes.on("data", chunk => { const out = rewriter.push(chunk.toString("utf8")); if (out) res.write(out); });
-        proxyRes.on("end", () => { const out = rewriter.flush(); if (out) res.write(out); res.end(); });
+        proxyRes.on("data", chunk => {
+          if (sseAuditChunks && sseAuditBytes < auditMaxBodyBytes) { sseAuditChunks.push(chunk); sseAuditBytes += chunk.length; }
+          const out = rewriter.push(chunk.toString("utf8")); if (out) res.write(out);
+        });
+        proxyRes.on("end", () => {
+          const out = rewriter.flush(); if (out) res.write(out); res.end();
+          if (sseAuditChunks) setImmediate(() => writeApiAudit("upstream_sse", Buffer.concat(sseAuditChunks)));
+        });
         proxyRes.on("error", () => res.destroy());
         return;
       }
@@ -2147,6 +2210,14 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       headers["cache-control"] = "no-store";
       currentReq.setTimeout(idleTimeout, () => { proxyRes.destroy(); res.destroy(); });
       proxyRes.on("error", () => res.destroy());
+      // Capture the response separately; requestCapture belongs to the request.
+      const plainChunks = requestCapture ? [] : null;
+      let plainBytes = 0;
+      if (plainChunks) proxyRes.on("data", chunk => {
+        if (plainBytes >= auditMaxBodyBytes) return;
+        plainChunks.push(chunk); plainBytes += chunk.length;
+      });
+      if (plainChunks) proxyRes.on("end", () => setImmediate(() => writeApiAudit("upstream_stream", Buffer.concat(plainChunks))));
       res.writeHead(proxyRes.statusCode, headers);
       res.flushHeaders();
       proxyRes.pipe(res);
@@ -2195,6 +2266,7 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
       responseCapture.write(body);
       auditStore.write(config.id, {
         id: crypto.randomUUID(), timestamp: Date.now(), site_id: config.id, duration_ms: Date.now() - startedAt,
+        ai_protocol: auditAiProtocol || "", audit_types: auditTypes || config.auditTypes,
         request: { method: req.method, path: parsed.pathname, query: parsed.search, headers: safeAuditHeaders(req.headers), ...requestCapture.finish() },
         response: { status: proxyRes.statusCode, headers: safeAuditHeaders(proxyRes.headers), representation, ...responseCapture.finish() },
       });
@@ -2327,6 +2399,7 @@ const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
       if (!requestCapture) return;
       setImmediate(() => auditStore.write(config.id, {
           id: crypto.randomUUID(), timestamp: Date.now(), site_id: config.id, duration_ms: Date.now() - startedAt,
+          ai_protocol: auditAiProtocol || "", audit_types: auditTypes || config.auditTypes,
           request: { method: req.method, path: parsed.pathname, query: parsed.search, headers: safeAuditHeaders(req.headers), ...requestCapture.finish() },
           response: { status: proxyRes.statusCode, headers: safeAuditHeaders(proxyRes.headers), representation: "upstream_stream", ...responseCapture.finish() },
         }));
@@ -2359,7 +2432,7 @@ const qrCheckoutMode = config.payment?.checkout?.mode === 'vmq';
   });
   if (apiMode || !["GET", "HEAD"].includes(req.method)) {
     if (requestBody !== null) {
-      if (requestCapture) requestCapture.write(originalRequestBody);
+      if (requestCapture) requestCapture.write(originalRequestBody ?? requestBody);
       currentReq.end(requestBody);
     } else {
       if (requestCapture) req.on("data", chunk => requestCapture.write(chunk));
@@ -2627,6 +2700,7 @@ function main() {
 
   app.get(`${adminBase}/api/global-settings`, ensureAuth, (req, res) => res.json({ ok: true, settings: {
     admin_username: config.adminUsername, admin_path: config.adminPath, audit_max_body_bytes: config.auditMaxBodyBytes,
+    audit_types: config.auditTypes,
     ai: publicAiSettings(config.ai),
   } }));
 
@@ -2636,6 +2710,7 @@ function main() {
       const raw = serializeConfig(config);
       raw.admin_username = body.admin_username === undefined ? config.adminUsername : body.admin_username;
       raw.audit_max_body_bytes = body.audit_max_body_bytes === undefined ? config.auditMaxBodyBytes : body.audit_max_body_bytes;
+      raw.audit_types = body.audit_types === undefined ? config.auditTypes : body.audit_types;
       if (String(body.admin_password || "").trim()) raw.admin_password = body.admin_password;
       if (body.ai && typeof body.ai === "object") {
         const nextAi = { ...raw.ai, ...body.ai };
@@ -2649,6 +2724,7 @@ function main() {
       config = next;
       res.json({ ok: true, settings: {
         admin_username: config.adminUsername, admin_path: config.adminPath, audit_max_body_bytes: config.auditMaxBodyBytes,
+        audit_types: config.auditTypes,
         ai: publicAiSettings(config.ai),
       } });
     } catch (e) { res.status(400).json({ ok: false, message: e.message }); }
@@ -2788,7 +2864,7 @@ function main() {
         ? (parsed.pathname.slice(site.proxyPrefix.length) || "/") + parsed.search
         : parsed.pathname + parsed.search;
     return proxyRequest(site, req, res, upstreamPath, config.auditMaxBodyBytes, config.adminPath, captchaService,
-      body => createVmqCheckout(body, callbackService, { requireTemplate: false, paymentService, timeoutMs: 4000 }), paymentService);
+      body => createVmqCheckout(body, callbackService, { requireTemplate: false, paymentService, timeoutMs: 4000 }), paymentService, config.auditTypes);
   });
 
   const server = app.listen(config.port, config.bindHost, () => {

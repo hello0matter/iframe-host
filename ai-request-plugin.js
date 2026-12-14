@@ -2,6 +2,18 @@
 // Rewrite only explicit instruction locations in AI request bodies. Unrelated
 // JSON and protocol fields are left untouched so tool calls and ids survive.
 function isObject(v){return v && typeof v === "object" && !Array.isArray(v);}
+// Identify the AI protocol from the request body itself. Used both for
+// auto-detection and for grouping audit records by protocol.
+function aiProtocolOf(bodyOrText){
+  let body = bodyOrText;
+  if(typeof body === "string"){ try { body = JSON.parse(body); } catch { return null; } }
+  if(!isObject(body)) return null;
+  if(Array.isArray(body.messages) || typeof body.prompt === "string" || Array.isArray(body.contents)) return "chat";
+  // Responses API: `instructions` and/or an `input` array. Checked after chat
+  // so a chat request that also carries an input field stays classified as chat.
+  if(typeof body.instructions === "string" || Array.isArray(body.input) || (typeof body.input === "string" && typeof body.model === "string")) return "responses";
+  return null;
+}
 // Auto mode only edits bodies that structurally look like an AI protocol.
 // This keeps ordinary website JSON APIs untouched when the passthrough path
 // covers the whole site (/) and no explicit AI URL list is configured.
@@ -9,6 +21,7 @@ function looksLikeAiRequest(bodyText){
   if(typeof bodyText !== "string" || !bodyText) return false;
   let body; try { body = JSON.parse(bodyText); } catch { return false; }
   if(!isObject(body)) return false;
+  if(aiProtocolOf(body)) return true;
   const hasRole = items => Array.isArray(items) && items.some(item => isObject(item) && typeof item.role === "string");
   const messages = body.messages;
   if(hasRole(messages) || (Array.isArray(messages) && typeof body.model === "string")) return true;
@@ -77,4 +90,4 @@ function applyResponseText(current, plugin){
   if(plugin.skip_if_contains && value.includes(plugin.skip_if_contains)) return current;
   return plugin.text;
 }
-module.exports = { applyText, applyResponseText, patchRequest, shouldApply, textOf, looksLikeAiRequest };
+module.exports = { applyText, applyResponseText, patchRequest, shouldApply, textOf, looksLikeAiRequest, aiProtocolOf };

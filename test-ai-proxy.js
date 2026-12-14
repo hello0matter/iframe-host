@@ -56,7 +56,7 @@ async function main() {
       target_url: 'https://127.0.0.1:' + upstreamPort + '/',
       proxy_prefix: '', proxy_hosts: ['ai.test'],
       replace_rules: [], oauth_bypass_paths: [], rewrite_request_headers: false,
-      audit_probe: { enabled: false }, response_rules: [], captcha: { enabled: false },
+      audit_probe: { enabled: true }, response_rules: [], captcha: { enabled: false },
       api_proxy: {
         enabled: true, path_prefixes: ['/v1'], apply_request_rules: false, apply_response_rules: false,
         rewrite_request_headers: false, ai_enabled: true, apply_ai_request: true, apply_ai_response: true,
@@ -71,8 +71,9 @@ async function main() {
   for (const file of ['index.js','generic.js','xp-pay.js','vmq.js']) fs.copyFileSync(path.join(__dirname,'payment-adapters',file), path.join(tmp,'payment-adapters',file));
   fs.cpSync(path.join(__dirname,'node_modules'), path.join(tmp,'node_modules'), { recursive: true });
   const configPath = path.join(tmp, 'config.json');
+  const auditDir = path.join(tmp, 'audit-logs');
   fs.writeFileSync(configPath, JSON.stringify(config));
-  const proxy = spawn(process.execPath, ['server.js'], { cwd: tmp, env: { ...process.env, CONFIG_FILE: configPath, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proxy = spawn(process.execPath, ['server.js'], { cwd: tmp, env: { ...process.env, CONFIG_FILE: configPath, AUDIT_LOG_DIR: auditDir, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
 
   const call = (method, pathname, body) => new Promise((resolve, reject) => {
@@ -103,6 +104,26 @@ async function main() {
     assert.equal(plain.status, 200, plain.text);
     const autoPath = await call('POST', '/v1/responses', JSON.stringify({ model: 'm', instructions: 'base', input: [{ role: 'developer', content: [{ type: 'input_text', text: 'x' }] }] }));
     assert.equal(autoPath.status, 200, autoPath.text + '\n' + output.slice(-1500));
+    // Passthrough traffic must be audited (previously API mode skipped it).
+    await new Promise(r => setTimeout(r, 400));
+    const files = fs.existsSync(path.join(auditDir, 'ai')) ? fs.readdirSync(path.join(auditDir, 'ai')).filter(f => f.endsWith('.json')) : [];
+    assert.ok(files.length >= 1, 'API passthrough audit record must be written');
+    const rows = files.map(f => JSON.parse(fs.readFileSync(path.join(auditDir, 'ai', f), 'utf8')));
+    assert.ok(rows.some(r => r.ai_protocol === 'responses'), 'Responses request must be classified');
+    // An explicit whitelist must prevent unlisted traffic from ever landing on disk.
+    const list = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/login`, { method: 'POST', headers: { host: 'ai.test', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'test-password-123' }) }).then(r => r.json());
+    const auth = { host: 'ai.test', authorization: 'Bearer ' + list.token, 'content-type': 'application/json' };
+    let site = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/sites`, { headers: auth }).then(r => r.json());
+    const siteBody = site.sites.find(x => x.id === 'ai');
+    siteBody.api_proxy.apply_ai_request = true;
+    const put = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/sites/ai`, { method: 'PUT', headers: auth, body: JSON.stringify(siteBody) });
+    assert.equal(put.status, 200, await put.text());
+    const before = fs.readdirSync(path.join(auditDir, 'ai')).length;
+    const sett = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/global-settings`, { method: 'PUT', headers: auth, body: JSON.stringify({ audit_types: ['xhr'] }) });
+    assert.equal(sett.status, 200, await sett.text());
+    await call('POST', '/v1/chat/completions', JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'filtered' }] }));
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(fs.readdirSync(path.join(auditDir, 'ai')).length, before, 'unlisted AI type must not be written');
     console.log('PASS: AI passthrough request rewrite and SSE forwarding.');
   } finally {
     proxy.kill();
