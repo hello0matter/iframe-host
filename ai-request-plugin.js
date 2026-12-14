@@ -11,7 +11,8 @@ function aiProtocolOf(bodyOrText){
   if(Array.isArray(body.messages) || typeof body.prompt === "string" || Array.isArray(body.contents)) return "chat";
   // Responses API: `instructions` and/or an `input` array. Checked after chat
   // so a chat request that also carries an input field stays classified as chat.
-  if(typeof body.instructions === "string" || Array.isArray(body.input) || (typeof body.input === "string" && typeof body.model === "string")) return "responses";
+  // A lone `instructions` without `input` is also seen on non-AI APIs.
+  if((typeof body.instructions === "string" && body.input !== undefined) || Array.isArray(body.input) || (typeof body.input === "string" && typeof body.model === "string")) return "responses";
   return null;
 }
 // Auto mode only edits bodies that structurally look like an AI protocol.

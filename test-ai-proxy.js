@@ -21,6 +21,13 @@ async function main() {
       const body = Buffer.concat(chunks).toString('utf8');
       if (req.url === '/v1/chat/completions') {
         sawNote = body.includes(' NOTE');
+        // Requests with stream:true model streaming so the SSE audit path is
+        // exercised; the strict NOTE check only applies to the rewrite test.
+        if (body.includes('"stream":true')) {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end('data: {"choices":[{"delta":{"content":"hel"}}]}\n\ndata: [DONE]\n\n');
+          return;
+        }
         if (!sawNote) { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":"missing"}'); return; }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { content: 'ok NOTE' } }] }));
@@ -124,6 +131,29 @@ async function main() {
     await call('POST', '/v1/chat/completions', JSON.stringify({ model: 'm', messages: [{ role: 'system', content: 'filtered' }] }));
     await new Promise(r => setTimeout(r, 400));
     assert.equal(fs.readdirSync(path.join(auditDir, 'ai')).length, before, 'unlisted AI type must not be written');
+
+    // Production shape: AI plugin disabled, audit whitelist = AI only. The proxy
+    // must still read the body to classify the request, or it is dropped as xhr.
+    const off = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/sites/ai`, { method: 'PUT', headers: auth, body: JSON.stringify({ ...siteBody, api_proxy: { ...siteBody.api_proxy, ai_enabled: false, apply_ai_request: false, apply_ai_response: false } }) });
+    assert.equal(off.status, 200, await off.text());
+    const onlyAi = await fetch(`http://127.0.0.1:${proxyPort}/admin/api/global-settings`, { method: 'PUT', headers: auth, body: JSON.stringify({ audit_types: ['ai-responses', 'ai-chat'] }) });
+    assert.equal(onlyAi.status, 200, await onlyAi.text());
+    const beforeOff = fs.readdirSync(path.join(auditDir, 'ai')).length;
+    const resp = await call('POST', '/v1/responses', JSON.stringify({ model: 'm', input: 'hello' }));
+    assert.equal(resp.status, 200, resp.text);
+    await new Promise(r => setTimeout(r, 500));
+    const afterOff = fs.readdirSync(path.join(auditDir, 'ai')).map(f => JSON.parse(fs.readFileSync(path.join(auditDir, 'ai', f), 'utf8')));
+    assert.ok(afterOff.length > beforeOff, 'AI request must be audited even when the AI plugin is off');
+    assert.ok(afterOff.some(r => r.ai_protocol === 'responses'), 'proxied Responses body must be classified');
+
+    // SSE passthrough must also be audited, and must stay a stream.
+    const beforeSse = afterOff.length;
+    const sse = await call('POST', '/v1/chat/completions', JSON.stringify({ model: 'm', stream: true, messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(sse.status, 200, sse.text);
+    await new Promise(r => setTimeout(r, 500));
+    const afterSse = fs.readdirSync(path.join(auditDir, 'ai')).map(f => JSON.parse(fs.readFileSync(path.join(auditDir, 'ai', f), 'utf8')));
+    assert.ok(afterSse.length > beforeSse, 'SSE passthrough must be audited');
+    assert.ok(afterSse.some(r => r.ai_protocol === 'chat'), 'Chat request must be classified');
     console.log('PASS: AI passthrough request rewrite and SSE forwarding.');
   } finally {
     proxy.kill();

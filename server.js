@@ -1567,12 +1567,31 @@ function auditHeader(headers, name) {
   const key = Object.keys(headers).find(candidate => candidate.toLowerCase() === name);
   return key ? String(headers[key] || "") : "";
 }
+// AI protocol for a stored record. Older records predate ai_protocol, and web
+// proxy traffic never read the body up front, so fall back to the captured
+// request body and then to the URL. This is evaluated at read time, which also
+// reclassifies existing records without rewriting them.
+function auditAiProtocol(row) {
+  const explicit = String(row && row.ai_protocol || "");
+  if (explicit === "responses" || explicit === "chat") return explicit;
+  const body = row && row.request && typeof row.request.body === "string" ? row.request.body : "";
+  if (body) {
+    const fromBody = aiProtocolOf(body);
+    // Only structured AI bodies count here. Matching a lone `{ "model": "x" }`
+    // would mislabel ordinary APIs.
+    if (fromBody) return fromBody;
+  }
+  const path = String(row && row.request && row.request.path || "");
+  if (/responses(?:$|[/?])/i.test(path)) return "responses";
+  if (/chat\/completions(?:$|[/?])/i.test(path) || /\/completions(?:$|[/?])/i.test(path)) return "chat";
+  return "";
+}
 function auditType(row) {
   const request = row && row.request && typeof row.request === "object" ? row.request : {};
   const response = row && row.response && typeof row.response === "object" ? row.response : {};
   // AI traffic is classified by protocol, not by generic JSON, so the audit
   // filter can separate Responses API from Chat Completions.
-  const aiProtocol = String(row && row.ai_protocol || "");
+  const aiProtocol = auditAiProtocol(row);
   if (aiProtocol === "responses") return "ai-responses";
   if (aiProtocol === "chat") return "ai-chat";
   const contentType = String(response.content_type || auditHeader(response.headers, "content-type") || "").toLowerCase();
@@ -1976,15 +1995,22 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
     return;
   }
 
+  // Passthrough traffic is audited too when the site audit probe is on. The
+  // type filter is applied at write time, so ignored traffic never hits disk.
+  const requestCapture = config.auditProbe.enabled ? createBodyCapture(req.headers["content-type"], auditMaxBodyBytes) : null;
   const apiAi = apiMode && config.apiProxy.ai_enabled && (config.apiProxy.apply_ai_request || config.apiProxy.apply_ai_response) ? config.apiProxy.ai_plugin : null;
   // Read the body when either side may rewrite. Auto mode needs the body to
   // detect AI traffic even if only response rewriting is enabled.
   const aiRequest = !!(apiAi && (config.apiProxy.apply_ai_request || (config.apiProxy.apply_ai_response && apiAi.match === 'auto')) &&
     req.method === 'POST' && aiUrlMatches(parsed.pathname, apiAi) && !['GET', 'HEAD'].includes(req.method));
   const apiRuleBodyLimit = Math.max(1024 * 1024, Math.min(Number(process.env.IH_API_RULE_BODY_MAX_BYTES) || 32 * 1024 * 1024, 128 * 1024 * 1024));
-  // Auto mode needs the body to decide whether this is AI traffic, even when
-  // only the response side is enabled.
-  const aiNeedsBody = aiRequest && (apiAi.match === 'auto' || !!apiAi.text || !!apiAi.skip_if_contains);
+  // Audit classification needs the body even when the AI plugin itself is off:
+  // otherwise an API POST is written as generic xhr and filtered by an AI-only
+  // audit whitelist. Only read it for API POSTs with a JSON body.
+  const auditNeedsAiBody = !!(apiMode && requestCapture && req.method === 'POST' &&
+    auditTypes && auditTypes.some(type => type === 'ai-chat' || type === 'ai-responses') &&
+    /json/i.test(String(req.headers['content-type'] || '')));
+  const aiNeedsBody = (aiRequest && apiAi && (apiAi.match === 'auto' || !!apiAi.text || !!apiAi.skip_if_contains)) || auditNeedsAiBody;
   const requestRules = (!requestRulesAllowed || config.valueRulesEnabled === false ? [] : config.responseRules || []).filter(rule =>
     rule.enabled && rule.direction === "request" && interceptMatches(rule, upstreamUrl, parsed.pathname + parsed.search));
   let requestBody = null;
@@ -2074,9 +2100,6 @@ async function proxyRequest(site, req, res, upstreamPath, auditMaxBodyBytes, adm
   const responseBodyRules = responseRules.filter(rule => rule.target !== "header");
   const scriptContext = responseRules.length ? { request: buildScriptRequest(req, parsed, upstreamUrl), response: null } : null;
 
-  // Passthrough traffic is audited too when the site audit probe is on. The
-  // type filter is applied at write time, so ignored traffic never hits disk.
-  const requestCapture = config.auditProbe.enabled ? createBodyCapture(req.headers["content-type"], auditMaxBodyBytes) : null;
   // Protocol may be known from the body (read above for rules/AI) or from the
   // API path itself; leave it empty for ordinary traffic.
   const auditAiProtocol = aiProtocolOf(originalRequestBody ? originalRequestBody.toString("utf8") : (requestBody ? requestBody.toString("utf8") : null)) ||
