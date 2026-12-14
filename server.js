@@ -11,7 +11,7 @@ const net = require("net");
 const vm = require("vm");
 const { normalizeCaptcha, createCaptchaService, injectCaptcha, CaptchaError } = require('./captcha-service');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
-const { patchRequest: patchAiRequest, applyText: applyAiText, shouldApply: aiUrlMatches } = require('./ai-request-plugin');
+const { patchRequest: patchAiRequest, applyText: applyAiText, applyResponseText: applyAiResponseText, shouldApply: aiUrlMatches } = require('./ai-request-plugin');
 const { createSseRewriter } = require('./sse-rewriter');
 const { normalizeCallback, createCallbackService } = require('./callback-service');
 const { mountCallbackRoutes, createVmqCheckout, getCachedVmqCheckout } = require('./callback-routes');
@@ -1862,17 +1862,17 @@ function patchSseBody(body, plugin) {
     for (const choice of choices) {
       if (!choice || typeof choice !== "object") continue;
       if (choice.delta && typeof choice.delta.content === "string") {
-        const next = applyAiText(choice.delta.content, plugin);
+        const next = applyAiResponseText(choice.delta.content, plugin);
         if (next !== choice.delta.content) { choice.delta.content = next; changed = true; }
       }
       if (choice.message && typeof choice.message.content === "string") {
-        const next = applyAiText(choice.message.content, plugin);
+        const next = applyAiResponseText(choice.message.content, plugin);
         if (next !== choice.message.content) { choice.message.content = next; changed = true; }
       }
     }
   }
   if (typeof body.output_text === "string") {
-    const next = applyAiText(body.output_text, plugin);
+    const next = applyAiResponseText(body.output_text, plugin);
     if (next !== body.output_text) { body.output_text = next; changed = true; }
   }
   return changed;

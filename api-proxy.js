@@ -39,12 +39,14 @@ function normalizeAiPlugin(raw) {
   const text = typeof source.text === 'string' ? source.text : '';
   if (Buffer.byteLength(text) > 8192) throw new Error('api_proxy: AI text too large');
   const skipIfContains = typeof source.skip_if_contains === 'string' ? source.skip_if_contains : '';
+  const responseMode = ['off', 'replace'].includes(source.response_mode) ? source.response_mode : 'off';
   return {
     urls: [...new Set(urls.map(u => u.replace(/\/$/, '') || '/'))],
     roles: [...new Set(roles)],
     action,
     text,
     skip_if_contains: skipIfContains,
+    response_mode: responseMode,
   };
 }
 

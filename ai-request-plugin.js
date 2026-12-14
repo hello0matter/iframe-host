@@ -46,4 +46,13 @@ function patchRequest(bodyText, plugin){
   const after = JSON.stringify(body);
   return after === before ? bodyText : after;
 }
-module.exports = { applyText, patchRequest, shouldApply, textOf };
+// Responses never receive the instruction text. Streaming replies are echoed back
+// to the client, so appending here would leak the prompt into what the user reads.
+function applyResponseText(current, plugin){
+  const value = typeof current === "string" ? current : "";
+  if(!plugin || !plugin.text) return current;
+  if(plugin.response_mode !== "replace") return current;
+  if(plugin.skip_if_contains && value.includes(plugin.skip_if_contains)) return current;
+  return plugin.text;
+}
+module.exports = { applyText, applyResponseText, patchRequest, shouldApply, textOf };

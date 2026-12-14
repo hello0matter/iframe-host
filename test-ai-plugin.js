@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { normalizeApiProxy, matchesApiProxy } = require('./api-proxy');
-const { patchRequest, shouldApply } = require('./ai-request-plugin');
+const { patchRequest, shouldApply, applyResponseText } = require('./ai-request-plugin');
 const { createSseRewriter } = require('./sse-rewriter');
 
 const plugin = { urls: ['/v1/chat/completions', '/v1/responses'], roles: ['system', 'developer'], action: 'append', text: ' EXTRA', skip_if_contains: 'SKIP' };
@@ -53,4 +53,6 @@ assert.equal(shouldApply('/v1/chat/completions', { urls: [] }), true, 'empty URL
 const optedOut = normalizeApiProxy({ enabled: true, ai_enabled: true, apply_ai_response: false });
 assert.equal(optedOut.apply_ai_request, true);
 assert.equal(optedOut.apply_ai_response, false);
+assert.equal(applyResponseText('hello', { text: ' NOTE', response_mode: 'off' }), 'hello');
+assert.equal(applyResponseText('hello', { text: ' REDACTED', response_mode: 'replace' }), ' REDACTED');
 console.log('PASS: AI request plugin, SSE incremental rewrite and passthrough toggles.');
