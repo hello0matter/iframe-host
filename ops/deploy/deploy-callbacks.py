@@ -138,6 +138,12 @@ except Exception:
     raise
 print('Service healthy; callback admin API, public UI assets and deployment hashes verified.')
 print('Production configuration unchanged. No callback, payment or paid captcha task was created.')
+# Keep disk usage bounded: retain only the newest deployment snapshots.
+for _base in (Path('/root/iframe-host-backups'), root):
+    try:
+        _snapshots=sorted(p for p in _base.glob('.callback-deploy-*') if p.is_dir())
+        for _stale in _snapshots[:-3]:shutil.rmtree(_stale,ignore_errors=True)
+    except Exception as _error:print('Prune warning: '+str(_error),flush=True)
 print('Backup: '+str(backup))
 """
 
